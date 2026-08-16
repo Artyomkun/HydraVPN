@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HydraVPN
+Comment=Secure VPN Client
+Exec=/mnt/c/Project/HydraVPN/start_hydravpn.sh
+Icon=/mnt/c/Project/HydraVPN/hydravpn_frontend/linux/runner/hydravpn_frontend.png
+Terminal=false
+Categories=Network;Security;
+StartupNotify=true

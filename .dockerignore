@@ -1,0 +1,28 @@
+# Исключаем скомпилированные артефакты Rust
+target/
+**/target/
+
+# Системные файлы
+.git/
+.gitignore
+.gitattributes
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Docker
+.dockerignore
+Dockerfile
+docker-compose.yml
+docker-compose.swarm.yml
+
+# Логи, временные файлы
+*.log
+flycheck*
+*.tmp
+
+# README и документация (опционально)
+*.md
+LICENSE

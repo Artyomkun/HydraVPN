@@ -1,0 +1,17 @@
+# Исключаем скомпилированные артефакты Rust
+target/
+**/target/
+
+# Системные файлы
+.git/
+.gitattributes
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Логи, временные файлы
+*.log
+flycheck*
+*.tmp

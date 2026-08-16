@@ -1,0 +1,212 @@
+[package]
+name = "hydravpn"
+version = "1.0.0"
+edition = "2021"
+authors = ["HydraVPN Team"]
+description = "High-performance VLESS VPN with auto-relocation and 15K connections"
+license = "MIT"
+repository = "https://github.com/Artyomkun/HydraVPN"
+
+[features]
+default = ["production"]
+production = ["tracing/release_max_level_info"]
+dev = ["tracing/max_level_debug"]
+test = ["tracing/max_level_debug"]
+
+[dependencies]
+# ============================================================
+#  Асинхронный рантайм
+# ============================================================
+tokio = { version = "1", features = [
+    "full",
+    "tracing",
+    "net",
+    "io-util",
+    "time",
+    "process",
+    "signal",
+] }
+async-trait = "0.1"
+
+# ============================================================
+#  HTTP и API
+# ============================================================
+axum = { version = "0.7", features = ["ws"] }
+tower = "0.4"
+tower-http = { version = "0.5", features = [
+    "cors",
+    "trace",
+    "compression-full",
+    "timeout",
+    "limit",
+] }
+hyper = { version = "1", features = ["full"] }
+http = "1"
+http-body = "1"
+
+# ============================================================
+#  Сериализация
+# ============================================================
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+yaml-rust = "0.4"
+
+# ============================================================
+#  UUID и ID
+# ============================================================
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+# ============================================================
+#  Базы данных
+# ============================================================
+sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "sqlite", "chrono", "uuid"] }
+libsqlite3-sys = { version = "0.26", features = ["bundled"] }
+
+# ============================================================
+#  Время и даты
+# ============================================================
+chrono = { version = "0.4", features = ["serde"] }
+
+# ============================================================
+#  Случайные числа
+# ============================================================
+rand = { version = "0.8", features = ["serde"] }
+const-random = "0.1"
+
+# ============================================================
+#  Обработка ошибок
+# ============================================================
+anyhow = "1"
+thiserror = "1"
+
+# ============================================================
+#  Логирование и мониторинг
+# ============================================================
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = [
+    "env-filter",
+    "json",
+    "fmt",
+    "ansi",
+    "local-time",
+] }
+tracing-appender = "0.2"
+tracing-opentelemetry = "0.22"
+
+# ============================================================
+#  Сеть и протоколы
+# ============================================================
+bytes = "1"
+tokio-util = { version = "0.7", features = ["codec"] }
+futures-util = { version = "0.3", features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.21", features = ["native-tls"] }
+native-tls = "0.2"
+rustls = "0.22"
+webpki = "0.22"
+socket2 = "0.5"
+ipnet = "2"
+futures = "0.3"
+
+# ============================================================
+#  Сжатие (опционально)
+# ============================================================
+flate2 = "1"
+zstd = "0.13"
+lz4 = "1"
+
+# ============================================================
+#  Метрики
+# ============================================================
+prometheus = { version = "0.13", features = ["process"] }
+metrics = "0.22"
+metrics-exporter-prometheus = "0.13"
+metrics-util = "0.16"
+
+# ============================================================
+#  Утилиты
+# ============================================================
+regex = "1"
+lazy_static = "1"
+arc-swap = "1"
+dashmap = "5"
+parking_lot = "0.11"
+once_cell = "1.19"
+
+# ============================================================
+#  Кэширование
+# ============================================================
+moka = { version = "0.12", features = ["sync", "future"] }
+
+# ============================================================
+#  Конфигурация
+# ============================================================
+config = { version = "0.14", features = ["toml", "yaml"] }
+dotenv = "0.15"
+
+# ============================================================
+#  Безопасность
+# ============================================================
+argon2 = "0.5"
+bcrypt = "0.15"
+sha2 = "0.10"
+hmac = "0.12"
+aes-gcm = "0.10"
+chacha20poly1305 = "0.10"
+base64 = "0.21"
+hex = "0.4"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+# ============================================================
+#  Кроссплатформенность
+# ============================================================
+cfg-if = "1"
+libc = "0.2"
+nix = { version = "0.28", features = ["socket", "net"] }
+reqwest = { version = "0.12", features = ["json"] }
+
+# ============================================================
+#  Тестирование
+# ============================================================
+[dev-dependencies]
+tokio-test = "0.4"
+fake = { version = "2", features = ["chrono", "uuid"] }
+pretty_assertions = "1"
+tempfile = "3"
+mockall = "0.12"
+reqwest = { version = "0.12", features = ["json"] }
+
+# ============================================================
+#  Профили для оптимизации
+# ============================================================
+[profile.release]
+lto = false
+codegen-units = 16
+panic = "abort"
+strip = "symbols"
+opt-level = 3
+debug = false
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+# ============================================================
+#  Билдеры
+# ============================================================
+[target.x86_64-pc-windows-gnu]
+linker = "\"C:\\Program Files\\mingw64\\bin\\gcc.exe\""
+ar = "\"C:\\Program Files\\mingw64\\bin\\ar.exe\""
+ranlib = "\"C:\\Program Files\\mingw64\\bin\\ranlib.exe\""
+dlltool = "\"C:\\Program Files\\mingw64\\bin\\dlltool.exe\""
+
+# ============================================================
+#  Биндинги для entrypoint
+# ============================================================
+[[bin]]
+name = "hydravpn"
+path = "src/main.rs"
+
+[[bin]]
+name = "hydra-cli"
+path = "src/bin/cli.rs"

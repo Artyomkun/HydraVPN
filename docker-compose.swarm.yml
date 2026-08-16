@@ -1,0 +1,44 @@
+services:
+  hydra-api:
+    image: hydravpn:latest
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          cpus: '4'
+          memory: 8G
+      restart_policy:
+        condition: on-failure
+    environment:
+      - MAX_CONNECTIONS=15000
+      - NODE_REAL_COUNT=1
+      - NODE_DECOY_MULTIPLIER=5
+    volumes:
+      - data:/app/data
+
+  xray-node:
+    image: teddysun/xray:latest
+    deploy:
+      replicas: 15  # 15 нод по 1000 соединений = 15000
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+    volumes:
+      - xray_config:/etc/xray
+    networks:
+      - hydra-net
+
+  redis:
+    image: redis:alpine
+    deploy:
+      replicas: 1
+    volumes:
+      - redis_data:/data
+
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_PASSWORD: hydra_pass
+    volumes:
+      - pg_data:/var/lib/postgresql/data

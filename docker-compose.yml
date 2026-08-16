@@ -1,0 +1,37 @@
+services:
+  hydra-api:
+    build: .
+    container_name: hydra-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # API для управления узлами
+      - "8443:8443"   # Реальный узел
+      - "8444-8448:8444-8448"  # 5 ложных узлов
+    environment:
+      - RUST_LOG=info
+      - NODE_REAL_COUNT=1
+      - NODE_DECOY_MULTIPLIER=5
+      - KILL_THRESHOLD=3
+      - CHECK_INTERVAL=30
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    networks:
+      - hydra-net
+
+  xray:
+    image: teddysun/xray:latest
+    container_name: hydra-xray
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./xray/config.json:/etc/xray/config.json
+      - ./xray/cert.pem:/etc/xray/cert.pem
+      - ./xray/key.pem:/etc/xray/key.pem
+    depends_on:
+      - hydra-api
+    command: ["xray", "run", "-config", "/etc/xray/config.json"]
+
+networks:
+  hydra-net:
+    driver: bridge

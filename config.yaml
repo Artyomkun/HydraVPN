@@ -1,0 +1,52 @@
+# HydraVPN Configuration
+
+# Server settings
+server:
+  api_port: 8080
+  max_connections: 25000
+  bind_address: "0.0.0.0"
+
+# Node pool settings
+node_pool:
+  min_nodes: 3
+  max_nodes: 100
+  check_interval: 30
+  health_check_timeout: 5
+
+# Proxy settings
+proxy:
+  max_proxies: 25000
+  buffer_size: 65536
+  idle_timeout: 300
+  
+# Protocol settings
+protocols:
+  vless:
+    enabled: true
+    default_port: 443
+  
+  shadowsocks:
+    enabled: true
+    default_port: 8388
+  
+  trojan:
+    enabled: true
+    default_port: 443
+  
+  wireguard:
+    enabled: true
+    default_port: 51820
+  
+  hysteria2:
+    enabled: true
+    default_port: 443
+
+# Monitoring settings
+monitoring:
+  metrics_port: 9090
+  enable_prometheus: true
+  
+# Logging
+logging:
+  level: "info"
+  format: "json"
