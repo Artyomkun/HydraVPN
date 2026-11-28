@@ -170,15 +170,6 @@ impl ProtocolHandler for ShadowsocksHandler {
         })
     }
 
-    async fn handle_udp(
-        &self,
-        _data: Bytes,
-        _client_addr: SocketAddr,
-        _meter: Arc<TrafficMeter>
-    ) -> Result<Bytes> {
-        Err(anyhow!("Shadowsocks UDP not implemented in this handler"))
-    }
-
     async fn supports_udp(&self) -> bool {
         false
     }

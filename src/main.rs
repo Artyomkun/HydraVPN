@@ -82,13 +82,13 @@ impl CpuStats {
 
 #[derive(Debug)]
 struct SystemSnapshot {
-    metrics: Mutex<(f32, f32)>, // (cpu_load, memory_usage)
+    metrics: Mutex<(f32, f32)>
 }
 
 impl SystemSnapshot {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            metrics: Mutex::new((0.0, 0.0)),
+            metrics: Mutex::new((0.0, 0.0))
         })
     }
 
@@ -136,19 +136,9 @@ async fn read_memory_usage() -> Result<f32> {
     let mut mem_available: u64 = 0;
     for line in content.lines() {
         if line.starts_with("MemTotal:") {
-            mem_total = line
-                .split_whitespace()
-                .nth(1)
-                .unwrap_or("0")
-                .parse()
-                .unwrap_or(0);
+            mem_total = line.split_whitespace().nth(1).unwrap_or("0").parse().unwrap_or(0);
         } else if line.starts_with("MemAvailable:") {
-            mem_available = line
-                .split_whitespace()
-                .nth(1)
-                .unwrap_or("0")
-                .parse()
-                .unwrap_or(0);
+            mem_available = line.split_whitespace().nth(1).unwrap_or("0").parse().unwrap_or(0);
         }
     }
     if mem_total == 0 {
@@ -172,10 +162,7 @@ async fn read_system_metrics(
 }
 
 async fn load_tunnel_key() -> Result<[u8; 32]> {
-    let val: Option<String> =
-        tokio::task::spawn_blocking(|| std::env::var("HYDRAVPN_TUNNEL_KEY").ok())
-            .await
-            .unwrap_or(None);
+    let val: Option<String> = tokio::task::spawn_blocking(|| std::env::var("HYDRAVPN_TUNNEL_KEY").ok()).await.unwrap_or(None);
     match val {
         Some(val) => {
             let bytes: Vec<u8> = val.into_bytes();
@@ -226,9 +213,7 @@ async fn handle_tunnel_connection(
         match tokio::time::timeout(
             Duration::from_secs(TUNNEL_READ_TIMEOUT_SECS),
             reader.read_exact(&mut len_buf),
-        )
-        .await
-        {
+        ).await {
             Ok(Err(e)) => {
                 tracing::warn!("Tunnel read error: {}", e);
                 break;
@@ -247,9 +232,7 @@ async fn handle_tunnel_connection(
         match tokio::time::timeout(
             Duration::from_secs(TUNNEL_READ_TIMEOUT_SECS),
             reader.read_exact(&mut nonce_buf),
-        )
-        .await
-        {
+        ).await {
             Ok(Err(e)) => {
                 tracing::warn!("Tunnel read error: {}", e);
                 break;
@@ -260,22 +243,7 @@ async fn handle_tunnel_connection(
             }
             Ok(Ok(_)) => {}
         }
-        let nonce: aes_gcm::aes::cipher::Array<
-            u8,
-            aes_gcm::aes::cipher::typenum::UInt<
-                aes_gcm::aes::cipher::typenum::UInt<
-                    aes_gcm::aes::cipher::typenum::UInt<
-                        aes_gcm::aes::cipher::typenum::UInt<
-                            aes_gcm::aes::cipher::typenum::UTerm,
-                            chacha20poly1305::consts::B1,
-                        >,
-                        chacha20poly1305::consts::B1,
-                    >,
-                    chacha20poly1305::consts::B0,
-                >,
-                chacha20poly1305::consts::B0,
-            >,
-        > = Nonce::try_from(&nonce_buf[..]).map_err(|e| anyhow::anyhow!("Invalid nonce: {}", e))?;
+        let nonce: aes_gcm::aes::cipher::Array<u8, aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UTerm, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B0>, chacha20poly1305::consts::B0>> = Nonce::try_from(&nonce_buf[..]).map_err(|e: std::array::TryFromSliceError| anyhow::anyhow!("Invalid nonce: {}", e))?;
         let nonce_arr: [u8; 12] = nonce.into();
         if !inbound_tracker.claim(&nonce_arr).await {
             tracing::warn!("Tunnel replayed nonce detected, dropping connection");
@@ -285,9 +253,7 @@ async fn handle_tunnel_connection(
         match tokio::time::timeout(
             Duration::from_secs(TUNNEL_READ_TIMEOUT_SECS),
             reader.read_exact(&mut ct_buf),
-        )
-        .await
-        {
+        ).await {
             Ok(Err(e)) => {
                 tracing::warn!("Tunnel read error: {}", e);
                 break;
@@ -321,27 +287,8 @@ async fn handle_tunnel_connection(
             authenticated = true;
             tracing::info!("Tunnel client authenticated");
             let mut resp_nonce_bytes: [u8; 12] = [0u8; 12];
-            SysRng
-                .try_fill_bytes(&mut resp_nonce_bytes)
-                .map_err(|e: rand::rngs::SysError| anyhow::anyhow!("RNG failed: {}", e))?;
-            let resp_nonce: aes_gcm::aes::cipher::Array<
-                u8,
-                aes_gcm::aes::cipher::typenum::UInt<
-                    aes_gcm::aes::cipher::typenum::UInt<
-                        aes_gcm::aes::cipher::typenum::UInt<
-                            aes_gcm::aes::cipher::typenum::UInt<
-                                aes_gcm::aes::cipher::typenum::UTerm,
-                                chacha20poly1305::consts::B1,
-                            >,
-                            chacha20poly1305::consts::B1,
-                        >,
-                        chacha20poly1305::consts::B0,
-                    >,
-                    chacha20poly1305::consts::B0,
-                >,
-            > = Nonce::try_from(&resp_nonce_bytes[..]).map_err(
-                |e: std::array::TryFromSliceError| anyhow::anyhow!("Invalid nonce: {}", e),
-            )?;
+            SysRng.try_fill_bytes(&mut resp_nonce_bytes).map_err(|e: rand::rngs::SysError| anyhow::anyhow!("RNG failed: {}", e))?;
+            let resp_nonce: aes_gcm::aes::cipher::Array<u8, aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UTerm, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B0>, chacha20poly1305::consts::B0>> = Nonce::try_from(&resp_nonce_bytes[..]).map_err(|e: std::array::TryFromSliceError| anyhow::anyhow!("Invalid nonce: {}", e))?;
             if !outbound_tracker.claim(&resp_nonce_bytes).await {
                 tracing::warn!("Tunnel auth nonce already used");
                 break;
@@ -369,26 +316,8 @@ async fn handle_tunnel_connection(
             continue;
         }
         let mut resp_nonce_bytes: [u8; 12] = [0u8; 12];
-        SysRng
-            .try_fill_bytes(&mut resp_nonce_bytes)
-            .map_err(|e: rand::rngs::SysError| anyhow::anyhow!("RNG failed: {}", e))?;
-        let resp_nonce: aes_gcm::aes::cipher::Array<
-            u8,
-            aes_gcm::aes::cipher::typenum::UInt<
-                aes_gcm::aes::cipher::typenum::UInt<
-                    aes_gcm::aes::cipher::typenum::UInt<
-                        aes_gcm::aes::cipher::typenum::UInt<
-                            aes_gcm::aes::cipher::typenum::UTerm,
-                            chacha20poly1305::consts::B1,
-                        >,
-                        chacha20poly1305::consts::B1,
-                    >,
-                    chacha20poly1305::consts::B0,
-                >,
-                chacha20poly1305::consts::B0,
-            >,
-        > = Nonce::try_from(&resp_nonce_bytes[..])
-            .map_err(|e: std::array::TryFromSliceError| anyhow::anyhow!("Invalid nonce: {}", e))?;
+        SysRng.try_fill_bytes(&mut resp_nonce_bytes).map_err(|e: rand::rngs::SysError| anyhow::anyhow!("RNG failed: {}", e))?;
+        let resp_nonce: aes_gcm::aes::cipher::Array<u8, aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UTerm, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B0>, chacha20poly1305::consts::B0>> = Nonce::try_from(&resp_nonce_bytes[..]).map_err(|e: std::array::TryFromSliceError| anyhow::anyhow!("Invalid nonce: {}", e))?;
         if !outbound_tracker.claim(&resp_nonce_bytes).await {
             tracing::warn!("Tunnel replayed outbound nonce detected, dropping connection");
             break;
@@ -418,14 +347,7 @@ async fn handle_tunnel_connection(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .with_target(false)
-        .with_thread_ids(true)
-        .with_file(true)
-        .with_line_number(true)
-        .with_env_filter("hydravpn=info,warn")
-        .init();
+    tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_target(false).with_thread_ids(true).with_file(true).with_line_number(true).with_env_filter("hydravpn=info,warn").init();
 
     tracing::info!("🐍 HydraVPN v1.0 - Auto-Healing VPN System");
     tracing::info!("🚀 Initializing with 25K connections support...");
@@ -451,24 +373,18 @@ async fn main() -> Result<()> {
     let metrics: Arc<MetricsCollector> = Arc::new(MetricsCollector::new().await);
     tracing::info!("✅ Metrics collector initialized");
     let db: Arc<Database> = Arc::new(
-        Database::new("data/hydravpn.db")
-            .await
-            .expect("Failed to initialize database"),
+        Database::new("data/hydravpn.db").await.expect("Failed to initialize database"),
     );
     tracing::info!("✅ Database initialized");
     let connection_pool: Arc<ConnectionPool> = Arc::new(
-        ConnectionPool::new(config.performance.max_connections)
-            .await
-            .expect("Failed to create connection pool"),
+        ConnectionPool::new(config.performance.max_connections).await.expect("Failed to create connection pool"),
     );
     tracing::info!("✅ Connection pool initialized");
     let backpressure: Arc<BackpressureManager> = BackpressureManager::spawn_with_provider(
         BackpressureConfig::default(),
         Arc::new(NoopGpuTelemetry),
         Duration::from_secs(5),
-    )
-    .await
-    .expect("Failed to create backpressure manager");
+    ).await.expect("Failed to create backpressure manager");
     tracing::info!("✅ Backpressure manager initialized");
     let scaler: Arc<NodeScaler> = Arc::new(NodeScaler::new(1000, 1, 100).expect("Failed to create node scaler"));
     tracing::info!("✅ Node scaler initialized");
@@ -477,8 +393,7 @@ async fn main() -> Result<()> {
         Arc::new(NodeWatcher::new(node_gen))
     };
     tracing::info!("✅ Node watcher initialized");
-    let rate_limiter: Arc<RateLimiter> =
-        Arc::new(RateLimiter::new(config.security.rate_limit).await.expect("Failed to create rate limiter"));
+    let rate_limiter: Arc<RateLimiter> = Arc::new(RateLimiter::new(config.security.rate_limit).await.expect("Failed to create rate limiter"));
     tracing::info!("✅ Rate limiter initialized");
     let notifier: Arc<WebSocketNotifier> = Arc::new(WebSocketNotifier::new().await);
     tracing::info!("✅ WebSocket notifier initialized");
@@ -494,8 +409,7 @@ async fn main() -> Result<()> {
             max_attempts: config.relocation.max_attempts,
             max_connections_per_target: 100,
         };
-    let relocation_manager: Arc<RelocationManager> =
-        Arc::new(RelocationManager::new(relocation_config.clone()).await?);
+    let relocation_manager: Arc<RelocationManager> = Arc::new(RelocationManager::new(relocation_config.clone()).await?);
     relocation_manager.init_metrics().await?;
     tracing::info!("✅ Relocation manager initialized");
     let _kill_threshold_config: u32 = relocation_config.kill_threshold;
@@ -509,14 +423,12 @@ async fn main() -> Result<()> {
             tcp_fastopen: config.performance.tcp_fastopen,
             backlog: config.performance.backlog,
         };
-    let proxy_manager: Arc<ProxyManager> =
-        Arc::new(ProxyManager::new(proxy_config, Arc::clone(&db)).await);
+    let proxy_manager: Arc<ProxyManager> = Arc::new(ProxyManager::new(proxy_config, Arc::clone(&db)).await);
     proxy_manager.initialize().await?;
     tracing::info!("✅ Proxy manager initialized");
     let registry: Arc<ProtocolRegistry> = proxy_manager.protocol_registry().await;
     let meter: Arc<TrafficMeter> = registry.meter().await;
-    let vless: Arc<VlessHandler> =
-        Arc::new(VlessHandler::new(config.performance.max_connections, meter.clone()).await);
+    let vless: Arc<VlessHandler> = Arc::new(VlessHandler::new(config.performance.max_connections, meter.clone()).await);
     registry.register(vless).await;
     let ss: Arc<ShadowsocksHandler> = Arc::new(ShadowsocksHandler::new(meter.clone()).await);
     registry.register(ss).await;
@@ -536,20 +448,16 @@ async fn main() -> Result<()> {
         relocation_manager.clone(),
         proxy_manager.clone(),
         mobile_state.clone(),
-    )
-    .await;
+    ).await;
     let addr: String = format!("0.0.0.0:{}", config.api.port);
     let listener: TcpListener = TcpListener::bind(&addr).await?;
     tracing::info!("📡 API Server running on http://{}", addr);
     let shutdown_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let mut background_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-    proxy_manager
-        .start_background_tasks(shutdown_flag.clone())
-        .await;
+    proxy_manager.start_background_tasks(shutdown_flag.clone()).await;
     let rate_limiter_cleanup: Arc<RateLimiter> = rate_limiter.clone();
     let (rate_limiter_shutdown_tx, rate_limiter_shutdown_rx) = tokio::sync::watch::channel(false);
-    let rate_limiter_task: tokio::task::JoinHandle<()> =
-        rate_limiter_cleanup.spawn_cleanup_task(rate_limiter_shutdown_rx).await;
+    let rate_limiter_task: tokio::task::JoinHandle<()> = rate_limiter_cleanup.spawn_cleanup_task(rate_limiter_shutdown_rx).await;
     background_tasks.push(rate_limiter_task);
     let pool_clone: Arc<NodePool> = pool.clone();
     let relocation_clone: Arc<RelocationManager> = relocation_manager.clone();
@@ -586,15 +494,7 @@ async fn main() -> Result<()> {
                     }
                     relocation_clone.record_kill().await;
 
-                    if let Err(e) = relocation_clone
-                        .relocate_node(
-                            node.id,
-                            hydravpn::relocation::RelocationReason::KillDetected,
-                            None,
-                            None,
-                        )
-                        .await
-                    {
+                    if let Err(e) = relocation_clone.relocate_node(node.id, hydravpn::relocation::RelocationReason::KillDetected, None, None).await {
                         tracing::error!("❌ Relocation failed: {}", e);
                     }
                 }
@@ -668,18 +568,14 @@ async fn main() -> Result<()> {
                 for node in nodes.iter().take(rotate_count.min(nodes.len())) {
                     if node.node_type == "decoy" || node.kill_count > 0 {
                         tracing::debug!("🔄 Rotating node {}", node.id);
-                        let reason: hydravpn::relocation::RelocationReason = if node.kill_count > 0
-                        {
+                        let reason: hydravpn::relocation::RelocationReason = if node.kill_count > 0 {
                             hydravpn::relocation::RelocationReason::Performance
                         } else if node.node_type == "decoy" {
                             hydravpn::relocation::RelocationReason::Overload
                         } else {
                             hydravpn::relocation::RelocationReason::Rotation
                         };
-                        if let Err(e) = rotation_relocation
-                            .relocate_node(node.id, reason, None, None)
-                            .await
-                        {
+                        if let Err(e) = rotation_relocation.relocate_node(node.id, reason, None, None).await {
                             tracing::error!("❌ Rotation failed for node {}: {}", node.id, e);
                         }
                     }
@@ -704,25 +600,15 @@ async fn main() -> Result<()> {
             interval.tick().await;
             let nodes: Vec<hydravpn::db::Node> = pool_clone.get_all_nodes().await;
             let stats: hydravpn::proxy::manager::ProxyStats = proxy_clone.get_stats().await;
-            metrics_clone
-                .set_connections(stats.active_connections as usize)
-                .await;
+            metrics_clone.set_connections(stats.active_connections as usize).await;
             metrics_clone.record_traffic(stats.total_bytes, 0).await;
-            let real_count: usize = nodes
-                .iter()
-                .filter(|n: &&hydravpn::db::Node| n.node_type == "real")
-                .count();
-            let decoy_count: usize = nodes
-                .iter()
-                .filter(|n: &&hydravpn::db::Node| n.node_type == "decoy")
-                .count();
+            let real_count: usize = nodes.iter().filter(|n: &&hydravpn::db::Node| n.node_type == "real").count();
+            let decoy_count: usize = nodes.iter().filter(|n: &&hydravpn::db::Node| n.node_type == "decoy").count();
             metrics_clone.update_nodes(real_count, decoy_count).await;
-            relocation_clone
-                .update_active_nodes(real_count as u32)
-                .await;
+            relocation_clone.update_active_nodes(real_count as u32).await;
             relocation_clone.update_pending_relocations(0).await;
-            let _kt: Option<u32> = relocation_clone.node_kill_threshold(Uuid::nil()).await;
-            let _last_event = relocation_clone.get_last_event().await;
+            let kt: Option<u32> = relocation_clone.node_kill_threshold(Uuid::nil()).await;
+            let last_event: Option<hydravpn::relocation::RelocationEvent> = relocation_clone.get_last_event().await;
 
             tracing::debug!(
                 "📊 Nodes: {} | Connections: {}/{} | Proxies: {} | Real: {} | Decoy: {} | KillThreshold: {}",
@@ -788,10 +674,9 @@ async fn main() -> Result<()> {
             interval.tick().await;
 
             let _nodes: Vec<hydravpn::db::Node> = pool_for_task.get_all_nodes().await;
-            let proxy_stats = proxy_manager.get_stats().await;
+            let proxy_stats: hydravpn::proxy::manager::ProxyStats = proxy_manager.get_stats().await;
             let total_connections: u32 = proxy_stats.total_connections as u32;
-            let required: u32 = scaler_clone
-                .calculate_required_nodes(total_connections);
+            let required: u32 = scaler_clone.calculate_required_nodes(total_connections);
 
             if let Err(e) = pool_for_task.rebalance().await {
                 tracing::error!("❌ Rebalance error: {}", e);
@@ -807,7 +692,7 @@ async fn main() -> Result<()> {
     let proxy_clone: Arc<ProxyManager> = proxy_shutdown_clone.clone();
     let relocation_clone: Arc<RelocationManager> = relocation_manager.clone();
     let shutdown_flag_clone: Arc<AtomicBool> = shutdown_flag.clone();
-    let rate_limiter_shutdown_tx_clone = rate_limiter_shutdown_tx.clone();
+    let rate_limiter_shutdown_tx_clone: tokio::sync::watch::Sender<bool> = rate_limiter_shutdown_tx.clone();
 
     let shutdown_handle: tokio::task::JoinHandle<()> = tokio::spawn(async move {
         match signal::ctrl_c().await {
@@ -868,7 +753,7 @@ async fn main() -> Result<()> {
         }
         let _ = db.get_stats().await;
 
-        let elapsed = start.elapsed();
+        let elapsed: Duration = start.elapsed();
         tracing::info!(
             "✅ HydraVPN stopped successfully in {:.2}s",
             elapsed.as_secs_f32()
@@ -888,8 +773,7 @@ async fn main() -> Result<()> {
     tracing::info!("   • Prometheus metrics at /metrics");
     tracing::info!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 
-    let server: axum::serve::Serve<TcpListener, axum::Router, axum::Router> =
-        axum::serve(listener, app);
+    let server: axum::serve::Serve<TcpListener, axum::Router, axum::Router> = axum::serve(listener, app);
     let tunnel_addr: String = format!("0.0.0.0:{}", config.api.port + 1);
     let system_snapshot: Arc<SystemSnapshot> = SystemSnapshot::new();
     let snapshot_update: Arc<SystemSnapshot> = system_snapshot.clone();
@@ -899,62 +783,39 @@ async fn main() -> Result<()> {
     });
     background_tasks.push(snapshot_task);
     let (tunnel_shutdown_tx, _) = mpsc::channel::<()>(1);
-    let tunnel_key = load_tunnel_key().await?;
-    let tunnel_cipher: Arc<
-        aes_gcm::AesGcm<
-            aes_gcm::aes::Aes256,
-            aes_gcm::aes::cipher::typenum::UInt<
-                aes_gcm::aes::cipher::typenum::UInt<
-                    aes_gcm::aes::cipher::typenum::UInt<
-                        aes_gcm::aes::cipher::typenum::UInt<
-                            aes_gcm::aes::cipher::typenum::UTerm,
-                            chacha20poly1305::consts::B1,
-                        >,
-                        chacha20poly1305::consts::B1,
-                    >,
-                    chacha20poly1305::consts::B0,
-                >,
-                chacha20poly1305::consts::B0,
-            >,
-        >,
-    > = Arc::new(Aes256Gcm::new_from_slice(&tunnel_key).expect("Invalid tunnel key length"));
+    let tunnel_key: [u8; 32] = load_tunnel_key().await?;
+    let tunnel_cipher: Arc<aes_gcm::AesGcm<aes_gcm::aes::Aes256, aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UTerm, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B0>, chacha20poly1305::consts::B0>>> = Arc::new(Aes256Gcm::new_from_slice(&tunnel_key).expect("Invalid tunnel key length"));
     let inbound_tracker: Arc<NonceTracker> = NonceTracker::new();
     let outbound_tracker: Arc<NonceTracker> = NonceTracker::new();
     let auth_token: [u8; 16] = *TUNNEL_AUTH_TOKEN;
-    let tunnel_semaphore: Arc<Semaphore> =
-        Arc::new(Semaphore::new(config.performance.max_connections));
+    let tunnel_semaphore: Arc<Semaphore> = Arc::new(Semaphore::new(config.performance.max_connections));
     let tunnel_backpressure: Arc<BackpressureManager> = backpressure.clone();
     let tunnel_connection_pool: Arc<ConnectionPool> = connection_pool.clone();
     let tunnel_rate_limiter: Arc<RateLimiter> = rate_limiter.clone();
     let tunnel_notifier: Arc<WebSocketNotifier> = notifier.clone();
     let tunnel_shutdown_flag: Arc<AtomicBool> = shutdown_flag.clone();
-    let tunnel_conn_handles: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
-        Arc::new(Mutex::new(Vec::new()));
-    let tunnel_conn_handles_cleanup: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
-        Arc::clone(&tunnel_conn_handles);
-    let tunnel_conn_handles_for_shutdown: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =
-        Arc::clone(&tunnel_conn_handles);
-    let cleanup_task: tokio::task::JoinHandle<()> = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            let mut handles = tunnel_conn_handles_cleanup.lock().await;
-            handles.retain(|h| !h.is_finished());
+    let tunnel_conn_handles: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> =Arc::new(Mutex::new(Vec::new()));
+    let tunnel_conn_handles_clone: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Arc::clone(&tunnel_conn_handles);
+    let cleanup_task: tokio::task::JoinHandle<()> = tokio::spawn({
+        let clone: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = tunnel_conn_handles_clone.clone();
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let mut handles: tokio::sync::MutexGuard<'_, Vec<tokio::task::JoinHandle<()>>> = clone.lock().await;
+                handles.retain(|h| !h.is_finished());
+            }
         }
     });
     background_tasks.push(cleanup_task);
     let retain_inbound: Arc<NonceTracker> = Arc::clone(&inbound_tracker);
     let retain_outbound: Arc<NonceTracker> = Arc::clone(&outbound_tracker);
     let retain_task: tokio::task::JoinHandle<()> = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(10));
+        let mut interval: tokio::time::Interval = tokio::time::interval(Duration::from_secs(10));
         loop {
             interval.tick().await;
             let now = Instant::now();
-            retain_inbound
-                .used
-                .retain(|_, &mut time| now.duration_since(time) <= Duration::from_secs(300));
-            retain_outbound
-                .used
-                .retain(|_, &mut time| now.duration_since(time) <= Duration::from_secs(300));
+            retain_inbound.used.retain(|_, &mut time| now.duration_since(time) <= Duration::from_secs(300));
+            retain_outbound.used.retain(|_, &mut time| now.duration_since(time) <= Duration::from_secs(300));
         }
     });
     background_tasks.push(retain_task);
@@ -975,35 +836,13 @@ async fn main() -> Result<()> {
             }
             match tokio::time::timeout(Duration::from_millis(200), listener.accept()).await {
                 Ok(Ok((stream, addr))) => {
-                    let cipher: Arc<
-                        aes_gcm::AesGcm<
-                            aes_gcm::aes::Aes256,
-                            aes_gcm::aes::cipher::typenum::UInt<
-                                aes_gcm::aes::cipher::typenum::UInt<
-                                    aes_gcm::aes::cipher::typenum::UInt<
-                                        aes_gcm::aes::cipher::typenum::UInt<
-                                            aes_gcm::aes::cipher::typenum::UTerm,
-                                            chacha20poly1305::consts::B1,
-                                        >,
-                                        chacha20poly1305::consts::B1,
-                                    >,
-                                    chacha20poly1305::consts::B0,
-                                >,
-                                chacha20poly1305::consts::B0,
-                            >,
-                        >,
-                    > = Arc::clone(&tunnel_cipher);
+                    let cipher: Arc<aes_gcm::AesGcm<aes_gcm::aes::Aes256, aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UInt<aes_gcm::aes::cipher::typenum::UTerm, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B1>, chacha20poly1305::consts::B0>, chacha20poly1305::consts::B0>>> = Arc::clone(&tunnel_cipher);
                     let bp: Arc<BackpressureManager> = Arc::clone(&tunnel_backpressure);
                     let cp: Arc<ConnectionPool> = Arc::clone(&tunnel_connection_pool);
                     let rl: Arc<RateLimiter> = Arc::clone(&tunnel_rate_limiter);
                     let nf: Arc<WebSocketNotifier> = Arc::clone(&tunnel_notifier);
                     let client_ip: String = addr.ip().to_string();
-                    let sem_permit: tokio::sync::OwnedSemaphorePermit = match tokio::time::timeout(
-                        Duration::from_secs(5),
-                        tunnel_semaphore.clone().acquire_owned(),
-                    )
-                    .await
-                    {
+                    let sem_permit: tokio::sync::OwnedSemaphorePermit = match tokio::time::timeout(Duration::from_secs(5), tunnel_semaphore.clone().acquire_owned()).await {
                         Ok(Ok(p)) => p,
                         Ok(Err(e)) => {
                             tracing::error!("Tunnel semaphore error: {}", e);
@@ -1029,11 +868,11 @@ async fn main() -> Result<()> {
                     let it: Arc<NonceTracker> = Arc::clone(&inbound_tracker);
                     let ot: Arc<NonceTracker> = Arc::clone(&outbound_tracker);
                     let at: [u8; 16] = auth_token;
-                    let snapshot_clone = snapshot.clone();
-                    let tch_clone = tunnel_conn_handles.clone();
+                    let snapshot_clone: Arc<SystemSnapshot> = snapshot.clone();
+                    let tch_clone: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = tunnel_conn_handles.clone();
 
-                    let tch_inner = tch_clone.clone();
-                    let outer_handle = tokio::spawn(async move {
+                    let tch_inner: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = tch_clone.clone();
+                    let outer_handle: tokio::task::JoinHandle<()> = tokio::spawn(async move {
                         let metrics: SystemMetrics = read_system_metrics(snapshot_clone, cp).await;
                         let (decision, _guard) = bp.evaluate(&metrics).await;
                         match decision.connection {
@@ -1057,13 +896,10 @@ async fn main() -> Result<()> {
                             return;
                         }
 
-                        let inner_handle = tokio::spawn(async move {
+                        let inner_handle: tokio::task::JoinHandle<()> = tokio::spawn(async move {
                             let _sem_permit: tokio::sync::OwnedSemaphorePermit = sem_permit;
-                            let _cp_permit: hydravpn::connection::pool::PooledConnection =
-                                cp_permit;
-                            if let Err(e) =
-                                handle_tunnel_connection(stream, cipher, it, ot, at).await
-                            {
+                            let _cp_permit: hydravpn::connection::pool::PooledConnection = cp_permit;
+                            if let Err(e) = handle_tunnel_connection(stream, cipher, it, ot, at).await {
                                 tracing::warn!("Tunnel connection error: {}", e);
                             }
                         });
@@ -1082,9 +918,7 @@ async fn main() -> Result<()> {
         ("trojan", 4),
         ("wireguard", 5),
         ("hysteria2", 6),
-    ]
-    .into_iter()
-    .map(|(protocol, offset)| {
+    ].into_iter().map(|(protocol, offset)| {
         let pm: Arc<ProxyManager> = Arc::clone(&proxy_shutdown_clone);
         tokio::spawn(async move {
             let addr: String = format!("0.0.0.0:{}", config.api.port + offset);
@@ -1092,8 +926,7 @@ async fn main() -> Result<()> {
                 tracing::error!("❌ {} proxy listener error: {}", protocol, e);
             }
         })
-    })
-    .collect();
+    }).collect();
     tokio::select! {
         result = server => {
             if let Err(e) = result {
@@ -1105,12 +938,10 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Graceful shutdown of tunnel listener
     let _ = tunnel_shutdown_tx.send(()).await;
     let _ = tokio::time::timeout(Duration::from_secs(10), tunnel_handle).await;
 
-    // Graceful shutdown of tunnel connections
-    let mut conn_handles = tunnel_conn_handles_for_shutdown.lock().await;
+    let mut conn_handles: tokio::sync::MutexGuard<'_, Vec<tokio::task::JoinHandle<()>>> = tunnel_conn_handles_clone.lock().await;
     for handle in conn_handles.drain(..) {
         handle.abort();
     }

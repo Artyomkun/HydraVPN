@@ -358,10 +358,15 @@ pub trait ProtocolHandler: Send + Sync {
 
     async fn handle_udp(
         &self,
-        data: Bytes,
-        client_addr: SocketAddr,
-        meter: Arc<TrafficMeter>
-    ) -> Result<Bytes>;
+        _data: Bytes,
+        _client_addr: SocketAddr,
+        _meter: Arc<TrafficMeter>
+    ) -> Result<Bytes> {
+        Err(anyhow!(
+            "{} UDP not implemented in this handler",
+            self.protocol_type().await.as_str()
+        ))
+    }
 
     async fn supports_udp(&self) -> bool {
         false
