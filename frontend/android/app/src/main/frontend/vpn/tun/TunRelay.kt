@@ -263,6 +263,6 @@ class TunRelay(
 
         val AUTH_OK = "OK".toByteArray()
         val DEFAULT_AUTH_TOKEN = "HYDRAVPN_TUNNEL_".toByteArray()
-        val DEFAULT_TUNNEL_KEY = "hydravpn_tunnel_key_abcdefghij!!".toByteArray()
+        val DEFAULT_TUNNEL_KEY = emptyByteArray()
     }
 }

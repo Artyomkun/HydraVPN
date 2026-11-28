@@ -30,6 +30,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 }
@@ -42,4 +44,15 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+configurations.all {
+    resolutionStrategy {
+        force("org.bouncycastle:bcprov-jdk18on:1.87")
+        force("org.bouncycastle:bcpkix-jdk18on:1.87")
+        force("com.google.guava:guava:33.4.0-android")
+        force("org.apache.commons:commons-lang3:3.17.0")
+        force("org.apache.httpcomponents:httpclient:4.5.14")
+        force("org.ow2.asm:asm:9.7")
+    }
 }
