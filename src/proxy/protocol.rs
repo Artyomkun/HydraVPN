@@ -25,6 +25,10 @@ pub enum ProtocolType {
     Hysteria2,
 }
 
+pub const ATYP_IPV4: u8 = 0x01;
+pub const ATYP_DOMAIN: u8 = 0x03;
+pub const ATYP_IPV6: u8 = 0x04;
+
 impl ProtocolType {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -459,6 +463,57 @@ pub async fn proxy_tcp_with_metering(
     meter.record_traffic(&user_id, protocol, bytes_in, bytes_out).await;
 
     Ok((bytes_in, bytes_out))
+}
+
+pub async fn read_address(stream: &mut TcpStream) -> Result<(String, u16)> {
+    let mut atyp_buf: [u8; 1] = [0u8; 1];
+    stream.read_exact(&mut atyp_buf).await?;
+
+    let (host, port) = match atyp_buf[0] {
+        ATYP_IPV4 => {
+            let mut ip: [u8; 4] = [0u8; 4];
+            stream.read_exact(&mut ip).await?;
+            let host: String = format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
+            let mut port_buf: [u8; 2] = [0u8; 2];
+            stream.read_exact(&mut port_buf).await?;
+            let port: u16 = u16::from_be_bytes(port_buf);
+            (host, port)
+        }
+        ATYP_DOMAIN => {
+            let mut len_buf: [u8; 1] = [0u8; 1];
+            stream.read_exact(&mut len_buf).await?;
+            let len: usize = len_buf[0] as usize;
+            let mut domain: Vec<u8> = vec![0u8; len];
+            stream.read_exact(&mut domain).await?;
+            let host: String = String::from_utf8(domain).map_err(|_| anyhow!("Invalid domain name"))?;
+            let mut port_buf: [u8; 2] = [0u8; 2];
+            stream.read_exact(&mut port_buf).await?;
+            let port: u16 = u16::from_be_bytes(port_buf);
+            (host, port)
+        }
+        ATYP_IPV6 => {
+            let mut ip: [u8; 16] = [0u8; 16];
+            stream.read_exact(&mut ip).await?;
+            let host: String = format!(
+                "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
+                u16::from_be_bytes([ip[0], ip[1]]),
+                u16::from_be_bytes([ip[2], ip[3]]),
+                u16::from_be_bytes([ip[4], ip[5]]),
+                u16::from_be_bytes([ip[6], ip[7]]),
+                u16::from_be_bytes([ip[8], ip[9]]),
+                u16::from_be_bytes([ip[10], ip[11]]),
+                u16::from_be_bytes([ip[12], ip[13]]),
+                u16::from_be_bytes([ip[14], ip[15]]),
+            );
+            let mut port_buf: [u8; 2] = [0u8; 2];
+            stream.read_exact(&mut port_buf).await?;
+            let port: u16 = u16::from_be_bytes(port_buf);
+            (host, port)
+        }
+        _ => return Err(anyhow!("Unknown address type: {}", atyp_buf[0])),
+    };
+
+    Ok((host, port))
 }
 
 async fn hex_decode(hex: &str) -> Result<Vec<u8>> {

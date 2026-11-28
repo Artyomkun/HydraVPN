@@ -10,13 +10,10 @@ use tracing::{debug, warn};
 
 use crate::proxy::protocol::{
     ConnectionResult, ProtocolHandler, 
-    ProtocolType, TrafficMeter, proxy_tcp_with_metering
+    ProtocolType, TrafficMeter, proxy_tcp_with_metering, read_address
 };
 
 pub const SS_VERSION: u8 = 0x01;
-pub const ATYP_IPV4: u8 = 0x01;
-pub const ATYP_DOMAIN: u8 = 0x03;
-pub const ATYP_IPV6: u8 = 0x04;
 pub const SUPPORTED_CIPHERS: [CipherMethod; 2] = [CipherMethod::Aes256Gcm, CipherMethod::ChaCha20Poly1305];
 
 #[derive(Debug, Clone)]
@@ -83,57 +80,6 @@ impl ShadowsocksHandler {
         None
     }
 
-    async fn read_address(&self, stream: &mut TcpStream) -> Result<(String, u16)> {
-        let mut atyp_buf: [u8; 1] = [0u8; 1];
-        stream.read_exact(&mut atyp_buf).await?;
-
-        let (host, port) = match atyp_buf[0] {
-            ATYP_IPV4 => {
-                let mut ip: [u8; 4] = [0u8; 4];
-                stream.read_exact(&mut ip).await?;
-                let host: String = format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
-                let mut port_buf: [u8; 2] = [0u8; 2];
-                stream.read_exact(&mut port_buf).await?;
-                let port: u16 = u16::from_be_bytes(port_buf);
-                (host, port)
-            }
-            ATYP_DOMAIN => {
-                let mut len_buf: [u8; 1] = [0u8; 1];
-                stream.read_exact(&mut len_buf).await?;
-                let len: usize = len_buf[0] as usize;
-                let mut domain: Vec<u8> = vec![0u8; len];
-                stream.read_exact(&mut domain).await?;
-                let host: String = String::from_utf8(domain).map_err(|_| anyhow!("Invalid domain name"))?;
-                let mut port_buf: [u8; 2] = [0u8; 2];
-                stream.read_exact(&mut port_buf).await?;
-                let port: u16 = u16::from_be_bytes(port_buf);
-                (host, port)
-            }
-            ATYP_IPV6 => {
-                let mut ip: [u8; 16] = [0u8; 16];
-                stream.read_exact(&mut ip).await?;
-                let host: String = format!(
-                    "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
-                    u16::from_be_bytes([ip[0], ip[1]]),
-                    u16::from_be_bytes([ip[2], ip[3]]),
-                    u16::from_be_bytes([ip[4], ip[5]]),
-                    u16::from_be_bytes([ip[6], ip[7]]),
-                    u16::from_be_bytes([ip[8], ip[9]]),
-                    u16::from_be_bytes([ip[10], ip[11]]),
-                    u16::from_be_bytes([ip[12], ip[13]]),
-                    u16::from_be_bytes([ip[14], ip[15]]),
-                );
-                let mut port_buf: [u8; 2] = [0u8; 2];
-                stream.read_exact(&mut port_buf).await?;
-                let port: u16 = u16::from_be_bytes(port_buf);
-                (host, port)
-            }
-            _ => return Err(anyhow!("Unknown address type: {}", atyp_buf[0])),
-        };
-
-        Ok((host, port))
-    }
-
     pub async fn handle_connection(
         &self,
         mut stream: TcpStream,
@@ -187,7 +133,7 @@ impl ShadowsocksHandler {
 
         self.meter.connection_opened(&user.id, ProtocolType::Shadowsocks).await;
 
-        let (target_host, target_port) = self.read_address(&mut stream).await?;
+        let (target_host, target_port) = read_address(&mut stream).await?;
         let target_addr: SocketAddr = tokio::net::lookup_host((target_host.as_str(), target_port)).await?.next().ok_or_else(|| anyhow!("Failed to resolve target address: {}", target_host))?;
         let target: TcpStream = TcpStream::connect(target_addr).await?;
         let user_id_owned: String = user.id.clone();

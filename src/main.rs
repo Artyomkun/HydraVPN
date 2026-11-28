@@ -1076,53 +1076,24 @@ async fn main() -> Result<()> {
             }
         }
     });
-    let proxy_handles: Vec<tokio::task::JoinHandle<()>> = vec![
-        tokio::spawn({
-            let pm: Arc<ProxyManager> = Arc::clone(&proxy_shutdown_clone);
-            async move {
-                let addr: String = format!("0.0.0.0:{}", config.api.port + 2);
-                if let Err(e) = pm.serve(&addr, "vless").await {
-                    tracing::error!("❌ VLESS proxy listener error: {}", e);
-                }
+    let proxy_handles: Vec<tokio::task::JoinHandle<()>> = [
+        ("vless", 2),
+        ("shadowsocks", 3),
+        ("trojan", 4),
+        ("wireguard", 5),
+        ("hysteria2", 6),
+    ]
+    .into_iter()
+    .map(|(protocol, offset)| {
+        let pm: Arc<ProxyManager> = Arc::clone(&proxy_shutdown_clone);
+        tokio::spawn(async move {
+            let addr: String = format!("0.0.0.0:{}", config.api.port + offset);
+            if let Err(e) = pm.serve(&addr, protocol).await {
+                tracing::error!("❌ {} proxy listener error: {}", protocol, e);
             }
-        }),
-        tokio::spawn({
-            let pm: Arc<ProxyManager> = Arc::clone(&proxy_shutdown_clone);
-            async move {
-                let addr: String = format!("0.0.0.0:{}", config.api.port + 3);
-                if let Err(e) = pm.serve(&addr, "shadowsocks").await {
-                    tracing::error!("❌ Shadowsocks proxy listener error: {}", e);
-                }
-            }
-        }),
-        tokio::spawn({
-            let pm: Arc<ProxyManager> = Arc::clone(&proxy_shutdown_clone);
-            async move {
-                let addr: String = format!("0.0.0.0:{}", config.api.port + 4);
-                if let Err(e) = pm.serve(&addr, "trojan").await {
-                    tracing::error!("❌ Trojan proxy listener error: {}", e);
-                }
-            }
-        }),
-        tokio::spawn({
-            let pm: Arc<ProxyManager> = Arc::clone(&proxy_shutdown_clone);
-            async move {
-                let addr: String = format!("0.0.0.0:{}", config.api.port + 5);
-                if let Err(e) = pm.serve(&addr, "wireguard").await {
-                    tracing::error!("❌ WireGuard proxy listener error: {}", e);
-                }
-            }
-        }),
-        tokio::spawn({
-            let pm: Arc<ProxyManager> = Arc::clone(&proxy_shutdown_clone);
-            async move {
-                let addr: String = format!("0.0.0.0:{}", config.api.port + 6);
-                if let Err(e) = pm.serve(&addr, "hysteria2").await {
-                    tracing::error!("❌ Hysteria2 proxy listener error: {}", e);
-                }
-            }
-        }),
-    ];
+        })
+    })
+    .collect();
     tokio::select! {
         result = server => {
             if let Err(e) = result {
