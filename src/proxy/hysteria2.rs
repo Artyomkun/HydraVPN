@@ -177,7 +177,7 @@ impl Hysteria2Handler {
         let user_id_c2t: String = user_id.clone();
         let user_id_t2c: String = user_id;
 
-        let client_to_target: impl Future<Output = std::prelude::v1::Result<(), anyhow::Error>> = async {
+        let client_to_target = async {
             let mut buf: [u8; 8192] = [0u8; 8192];
             loop {
                 match client_reader.read(&mut buf).await {
@@ -194,7 +194,7 @@ impl Hysteria2Handler {
             Ok(())
         };
 
-        let target_to_client: impl Future<Output = std::prelude::v1::Result<(), anyhow::Error>> = async {
+        let target_to_client = async {
             let mut buf: [u8; 8192] = [0u8; 8192];
             loop {
                 match target_reader.read(&mut buf).await {
@@ -220,6 +220,7 @@ impl Hysteria2Handler {
     }
 }
 
+#[async_trait::async_trait]
 impl ProtocolHandler for Hysteria2Handler {
     async fn protocol_type(&self) -> ProtocolType {
         ProtocolType::Hysteria2
@@ -242,9 +243,9 @@ impl ProtocolHandler for Hysteria2Handler {
 
     async fn handle_udp(
         &self,
-        data: Bytes,
-        client_addr: SocketAddr,
-        meter: Arc<TrafficMeter>
+        _data: Bytes,
+        _client_addr: SocketAddr,
+        _meter: Arc<TrafficMeter>
     ) -> Result<Bytes> {
         Err(anyhow!("Hysteria2 UDP not implemented in this handler"))
     }

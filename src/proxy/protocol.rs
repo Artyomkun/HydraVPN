@@ -472,8 +472,8 @@ pub async fn register_wireguard(
 ) -> Result<()> {
     let mut wg_handler: WireGuardHandler = WireGuardHandler::new(Arc::clone(meter)).await;
     for user_cfg in &config.users {
-        let public_key: Bytes = Bytes::from(hex_decode(&user_cfg.public_key)?);
-        let private_key: Bytes = Bytes::from(hex_decode(&user_cfg.private_key)?);
+        let public_key: Bytes = Bytes::from(hex_decode(&user_cfg.public_key).await?);
+        let private_key: Bytes = Bytes::from(hex_decode(&user_cfg.private_key).await?);
         let user: WireGuardUser = WireGuardUser {
             id: user_cfg.id.clone(),
             public_key,

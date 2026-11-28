@@ -40,7 +40,7 @@ pub enum TelemetryError {
     Unsupported(String),
 
     #[error("telemetry error: {0}")]
-    Unknown(#[from] String),
+    Unknown(String),
 }
 
 #[async_trait]

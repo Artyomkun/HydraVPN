@@ -67,9 +67,12 @@ pub async fn delete_node(
 pub async fn regenerate_node(
     Path(id): Path<Uuid>,
     axum::extract::State(pool): axum::extract::State<Arc<NodePool>>
-) -> Json<crate::db::models::Node> {
-    let node: crate::db::Node = pool.regenerate_node(id).await?;
-    Json(node)
+) -> Result<Json<crate::db::models::Node>, axum::http::StatusCode> {
+    let node: Option<crate::db::Node> = pool.regenerate_node(id).await;
+    match node {
+        Some(node) => Ok(Json(node)),
+        None => Err(axum::http::StatusCode::NOT_FOUND),
+    }
 }
 
 pub async fn generate_nodes(

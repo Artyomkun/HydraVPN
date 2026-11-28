@@ -39,8 +39,8 @@ CONFIG_DIR="/etc/hydra"
 DATA_DIR="/var/lib/hydra"
 LOG_DIR="/var/log/hydra"
 CONFIG_FILE="${CONFIG_DIR}/config.generated.toml"
-PID_FILE="/var/run/hydra.pid"
-LOCK_FILE="/var/run/hydra.lock"
+PID_FILE="${DATA_DIR}/hydra.pid"
+LOCK_FILE="${DATA_DIR}/hydra.lock"
 
 REAL_NODES=${REAL_NODES:-2}
 DECOY_MULTIPLIER=${DECOY_MULTIPLIER:-5}
@@ -104,7 +104,7 @@ generate_config() {
     local active_conns=$(echo "$conn_check" | awk '{print $1}')
     local total_conns=$(echo "$conn_check" | awk '{print $2}')
     
-    if [ "$active_conns" -gt 0 ]; then
+    if [ -f "$CONFIG_FILE" ] && [ "$active_conns" -gt 0 ]; then
         log_info "Found $active_conns active connections, keeping existing config"
         return 0
     fi
@@ -128,19 +128,88 @@ generate_config() {
         fi
     done
     log_info "   Generated $DECOY_COUNT decoy nodes"
-    log_step "Building configuration file..."
-    for i in "${!REAL_UUIDS[@]}"; do
-        PORT=$((BASE_PORT + i))
-    done
-    WS_PATHS=("/decoy" "/fake" "/shadow" "/mask" "/ghost" "/phantom" "/invisible" "/stealth")
-    for i in "${!DECOY_UUIDS[@]}"; do
-        PORT=$((DECOY_BASE_PORT + i))
-        WS_PATH=${WS_PATHS[$((i % ${#WS_PATHS[@]}))]}
-        log_info "   DECOY_NODE_$i: $PORT $WS_PATH"
-    done
+    log_step "Building configuration file: ${CONFIG_FILE}"
+
+    # Build TOML config content
+    {
+        echo "version = \"1.0\""
+        echo ""
+        echo "[api]"
+        echo "port = 8080"
+        echo "host = \"0.0.0.0\""
+        echo "enable_cors = true"
+        echo ""
+        echo "[performance]"
+        echo "max_connections = ${MAX_CONNECTIONS}"
+        echo "max_proxies = ${MAX_CONNECTIONS}"
+        echo "connection_timeout = 300"
+        echo "keep_alive = 60"
+        echo "tcp_nodelay = true"
+        echo "tcp_fastopen = true"
+        echo "backlog = 4096"
+        echo ""
+        echo "[relocation]"
+        echo "enabled = ${RELOCATION_ENABLED}"
+        echo "max_per_minute = 10"
+        echo "min_lifetime = 60"
+        echo "kill_threshold = 5"
+        echo "cooldown = 30"
+        echo "max_attempts = 3"
+        echo "ws_paths = [\"/ws\", \"/websocket\"]"
+        echo "address_strategy = \"round-robin\""
+        echo ""
+        echo "[relocation.port_range]"
+        echo "start = 10000"
+        echo "end = 20000"
+        echo ""
+        echo "[security]"
+        echo "rate_limit = 1000"
+        echo "ip_blacklist = []"
+        echo "tls_enabled = false"
+        echo "cert_path = \"\""
+        echo "key_path = \"\""
+        echo ""
+        echo "[logging]"
+        echo "level = \"info\""
+        echo "file = \"hydravpn.log\""
+        echo "max_size = 10485760"
+        echo "max_files = 5"
+        echo ""
+        echo "[wireguard]"
+
+        # Real wireguard users
+        for i in "${!REAL_UUIDS[@]}"; do
+            local PORT=$((BASE_PORT + i))
+            local UUID="${REAL_UUIDS[$i]}"
+            echo "[[wireguard.users]]"
+            echo "id = \"real-${UUID}\""
+            echo "public_key = \"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\""
+            echo "private_key = \"1a2b3c4d5e6f7081920a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60\""
+            echo "allowed_ips = [\"10.0.0.${i}/32\"]"
+            echo "endpoint = null"
+            echo "is_decoy = false"
+        done
+
+        # Decoy wireguard users
+        WS_PATHS=("/decoy" "/fake" "/shadow" "/mask" "/ghost" "/phantom" "/invisible" "/stealth")
+        for i in "${!DECOY_UUIDS[@]}"; do
+            local PORT=$((DECOY_BASE_PORT + i))
+            local UUID="${DECOY_UUIDS[$i]}"
+            local WS_PATH=${WS_PATHS[$((i % ${#WS_PATHS[@]}))]}
+            echo "[[wireguard.users]]"
+            echo "id = \"decoy-${UUID}\""
+            echo "public_key = \"deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef\""
+            echo "private_key = \"cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe\""
+            echo "allowed_ips = [\"10.0.0.100/32\"]"
+            echo "endpoint = null"
+            echo "is_decoy = true"
+            log_info "   DECOY_NODE_$i: $PORT $WS_PATH"
+        done
+    } > "$CONFIG_FILE"
 
     chown hydra:hydra "$CONFIG_FILE" 2>/dev/null || true
-    
+    chmod 644 "$CONFIG_FILE" 2>/dev/null || true
+
     log_success "Configuration generated: ${#REAL_UUIDS[@]} real, ${#DECOY_UUIDS[@]} decoy nodes"
     log_info "Config saved to: $CONFIG_FILE"
 }

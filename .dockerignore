@@ -26,3 +26,8 @@ flycheck*
 # README и документация (опционально)
 *.md
 LICENSE
+
+frontend/build/
+frontend/.dart_tool/
+frontend/ios/Pods/
+frontend/*.apk

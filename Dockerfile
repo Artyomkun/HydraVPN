@@ -1,36 +1,17 @@
-# ============================================================
-#  HydraVPN - Alpine-based Dockerfile
-#  Минималистичный, быстрый, безопасный
-# ============================================================
+FROM rust:1.100-alpine AS builder
 
-# ============================================================
-#  СТАДИЯ 1: Сборка Rust приложения
-# ============================================================
-
-FROM rust:1.88-alpine AS builder
-
-# Устанавливаем зависимости для сборки
-RUN apk add --no-cache musl-dev openssl-dev \
+RUN apk add musl-dev openssl-dev \
     openssl-libs-static pkgconfig \
     build-base git curl
 
 WORKDIR /app
 
-# Копируем зависимости для кэширования
 COPY . .
-
-# Фиксируем time-core на версии без edition2024
-RUN cargo update -p time-core --precise 0.1.9
 
 RUN cargo build --release
 
-# ============================================================
-#  СТАДИЯ 2: Финальный образ
-# ============================================================
-
 FROM alpine:3.21
 
-# Метки
 LABEL maintainer="HydraVPN"
 LABEL version="1.0.0"
 LABEL description="HydraVPN - Pure Rust VPN with auto-relocation"

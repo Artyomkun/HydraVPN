@@ -91,14 +91,14 @@ impl ProxyManager {
         Self {
             proxies: Arc::new(RwLock::new(HashMap::new())),
             connection_pool: Arc::new(ConnectionPool::new(max_connections).await.expect("Failed to create connection pool")),
-            generator: Arc::new(NodeGenerator::new().await),
-            rate_limiter: Arc::new(RateLimiter::new(100).await?),
+            generator: Arc::new(NodeGenerator::new()),
+            rate_limiter: Arc::new(RateLimiter::new(100).await.expect("Failed to create rate limiter")),
             config: config.clone(),
             metrics: Arc::new(ProxyMetrics::new().await),
             connection_semaphore: Arc::new(Semaphore::new(max_connections)),
             notifier: Arc::new(WebSocketNotifier::new().await),
             protocol_registry: registry,
-            scaler: Arc::new(NodeScaler::new(1000, 5, 100).await),
+            scaler: Arc::new(NodeScaler::new(1000, 5, 100).expect("Failed to create node scaler")),
             db,
             metrics_collector: Arc::new(MetricsCollector::new().await),
         }
@@ -109,7 +109,7 @@ impl ProxyManager {
             "🚀 Initializing ProxyManager with {} max connections",
             self.config.max_connections
         );
-        let initial_nodes: Vec<Node> = self.generator.generate_initial_set(5).await;
+        let initial_nodes: Vec<Node> = self.generator.generate_initial_set(5);
 
         for node in initial_nodes {
             self.add_proxy(node).await?;
@@ -290,7 +290,7 @@ impl ProxyManager {
     pub async fn regenerate_proxy(&self, old_id: Uuid) -> Result<Uuid> {
         tracing::info!("🔄 Regenerating proxy {}", old_id);
         self.remove_proxy(old_id).await?;
-        let new_node: Node = self.generator.generate_decoy_nodes(1, 8444).await[0].clone();
+        let new_node: Node = self.generator.generate_decoy_nodes(1, 8444)[0].clone();
         let new_address: String = new_node.address.clone();
         let new_id: Uuid = self.add_proxy(new_node).await?;
         *self.metrics.killed_count.lock().await += 1;
@@ -523,7 +523,7 @@ impl ProxyManager {
                 let stats: ProxyStats = manager.get_stats().await;
                 tracing::info!("📊 Stats: {:?}", stats);
                 let _ = manager.log_avg_latency().await;
-                let _ = manager.protocol_registry.meter().log_traffic_stats().await;
+                let _ = manager.protocol_registry.meter().await.log_traffic_stats().await;
                 let _ = manager.get_connection("127.0.0.1").await;
                 let _ = manager.select_best_proxy().await;
                 let _ = manager.proxy_instance_info(Uuid::nil()).await;
@@ -593,14 +593,14 @@ impl ProxyManager {
         let current_connections: u32 = stats.total_connections as u32;
         let current_proxies: u32 = stats.total_proxies;
 
-        let actions: Vec<Action> = self.scaler.auto_scale(current_connections, current_proxies).await;
+        let actions: Vec<Action> = self.scaler.auto_scale(current_connections, current_proxies).into_iter().collect();
 
         for action in actions {
             match action {
                 Action::AddNodes(count) => {
                     tracing::info!("📈 Scaling up: adding {} proxies", count);
                     for _ in 0..count {
-                        let nodes: Vec<Node> = self.generator.generate_decoy_nodes(1, 8444 + rand::random::<u16>() % 1000).await;
+                        let nodes: Vec<Node> = self.generator.generate_decoy_nodes(1, 8444 + rand::random::<u16>() % 1000);
                         for node in nodes {
                             self.add_proxy(node).await?;
                         }
@@ -645,8 +645,8 @@ impl ProxyManager {
             self.config.keep_alive,
             self.config.backlog,
             self.config.tcp_fastopen,
-            handler.supports_udp(),
-            handler.supports_decoy()
+            handler.supports_udp().await,
+            handler.supports_decoy().await
         );
 
         loop {

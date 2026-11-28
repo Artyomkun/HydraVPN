@@ -18,7 +18,7 @@ use uuid::Uuid;
 use hydravpn::api::create_routes;
 use hydravpn::api::mobile::MobileState;
 use hydravpn::config::HydraConfig;
-use hydravpn::connection::backpressure::{BackpressureAction, BackpressureManager, SystemMetrics};
+use hydravpn::connection::backpressure::{BackpressureConfig, BackpressureManager, ConnectionAction, NoopGpuTelemetry, SystemMetrics};
 use hydravpn::connection::pool::ConnectionPool;
 use hydravpn::db::repository::Database;
 use hydravpn::monitoring::dashboard::MetricsCollector;
@@ -167,7 +167,7 @@ async fn read_system_metrics(
         memory_usage,
         current_connections: cp.active_connections().await,
         max_connections: cp.max_connections().await,
-        gpu_load: None,
+        gpu_metrics: Vec::new(),
     }
 }
 
@@ -448,7 +448,7 @@ async fn main() -> Result<()> {
         "   • Relocation: {} nodes/min",
         config.relocation.max_per_minute
     );
-    let metrics: Arc<MetricsCollector> = Arc::new(MetricsCollector::new());
+    let metrics: Arc<MetricsCollector> = Arc::new(MetricsCollector::new().await);
     tracing::info!("✅ Metrics collector initialized");
     let db: Arc<Database> = Arc::new(
         Database::new("data/hydravpn.db")
@@ -462,17 +462,23 @@ async fn main() -> Result<()> {
             .expect("Failed to create connection pool"),
     );
     tracing::info!("✅ Connection pool initialized");
-    let backpressure: Arc<BackpressureManager> = Arc::new(BackpressureManager::new().await);
+    let backpressure: Arc<BackpressureManager> = BackpressureManager::spawn_with_provider(
+        BackpressureConfig::default(),
+        Arc::new(NoopGpuTelemetry),
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("Failed to create backpressure manager");
     tracing::info!("✅ Backpressure manager initialized");
-    let scaler: Arc<NodeScaler> = Arc::new(NodeScaler::new(1000, 1, 100).await);
+    let scaler: Arc<NodeScaler> = Arc::new(NodeScaler::new(1000, 1, 100).expect("Failed to create node scaler"));
     tracing::info!("✅ Node scaler initialized");
     let watcher: Arc<NodeWatcher> = {
         let node_gen: Arc<NodeGenerator> = Arc::new(NodeGenerator::new());
-        Arc::new(NodeWatcher::new(node_gen).await)
+        Arc::new(NodeWatcher::new(node_gen))
     };
     tracing::info!("✅ Node watcher initialized");
     let rate_limiter: Arc<RateLimiter> =
-        Arc::new(RateLimiter::new(config.security.rate_limit).await);
+        Arc::new(RateLimiter::new(config.security.rate_limit).await.expect("Failed to create rate limiter"));
     tracing::info!("✅ Rate limiter initialized");
     let notifier: Arc<WebSocketNotifier> = Arc::new(WebSocketNotifier::new().await);
     tracing::info!("✅ WebSocket notifier initialized");
@@ -504,10 +510,10 @@ async fn main() -> Result<()> {
             backlog: config.performance.backlog,
         };
     let proxy_manager: Arc<ProxyManager> =
-        Arc::new(ProxyManager::new(proxy_config, Arc::clone(&db)).await?);
+        Arc::new(ProxyManager::new(proxy_config, Arc::clone(&db)).await);
     proxy_manager.initialize().await?;
     tracing::info!("✅ Proxy manager initialized");
-    let registry: Arc<ProtocolRegistry> = proxy_manager.protocol_registry();
+    let registry: Arc<ProtocolRegistry> = proxy_manager.protocol_registry().await;
     let meter: Arc<TrafficMeter> = registry.meter().await;
     let vless: Arc<VlessHandler> =
         Arc::new(VlessHandler::new(config.performance.max_connections, meter.clone()).await);
@@ -541,9 +547,9 @@ async fn main() -> Result<()> {
         .start_background_tasks(shutdown_flag.clone())
         .await;
     let rate_limiter_cleanup: Arc<RateLimiter> = rate_limiter.clone();
-    let rate_limiter_shutdown: Arc<AtomicBool> = shutdown_flag.clone();
+    let (rate_limiter_shutdown_tx, rate_limiter_shutdown_rx) = tokio::sync::watch::channel(false);
     let rate_limiter_task: tokio::task::JoinHandle<()> =
-        rate_limiter_cleanup.spawn_cleanup_task(rate_limiter_shutdown);
+        rate_limiter_cleanup.spawn_cleanup_task(rate_limiter_shutdown_rx).await;
     background_tasks.push(rate_limiter_task);
     let pool_clone: Arc<NodePool> = pool.clone();
     let relocation_clone: Arc<RelocationManager> = relocation_manager.clone();
@@ -726,7 +732,7 @@ async fn main() -> Result<()> {
                 stats.total_proxies,
                 real_count,
                 decoy_count,
-                watcher_clone.kill_threshold().await
+                watcher_clone.kill_threshold()
             );
         }
     });
@@ -785,8 +791,7 @@ async fn main() -> Result<()> {
             let proxy_stats = proxy_manager.get_stats().await;
             let total_connections: u32 = proxy_stats.total_connections as u32;
             let required: u32 = scaler_clone
-                .calculate_required_nodes(total_connections)
-                .await;
+                .calculate_required_nodes(total_connections);
 
             if let Err(e) = pool_for_task.rebalance().await {
                 tracing::error!("❌ Rebalance error: {}", e);
@@ -802,6 +807,7 @@ async fn main() -> Result<()> {
     let proxy_clone: Arc<ProxyManager> = proxy_shutdown_clone.clone();
     let relocation_clone: Arc<RelocationManager> = relocation_manager.clone();
     let shutdown_flag_clone: Arc<AtomicBool> = shutdown_flag.clone();
+    let rate_limiter_shutdown_tx_clone = rate_limiter_shutdown_tx.clone();
 
     let shutdown_handle: tokio::task::JoinHandle<()> = tokio::spawn(async move {
         match signal::ctrl_c().await {
@@ -814,6 +820,7 @@ async fn main() -> Result<()> {
             }
         }
         shutdown_flag_clone.store(true, Ordering::SeqCst);
+        let _ = rate_limiter_shutdown_tx_clone.send(true);
         let start: std::time::Instant = std::time::Instant::now();
         tracing::info!("🚫 Stopping accepting new connections...");
         let active: u32 = proxy_clone.get_stats().await.active_connections;
@@ -1028,8 +1035,9 @@ async fn main() -> Result<()> {
                     let tch_inner = tch_clone.clone();
                     let outer_handle = tokio::spawn(async move {
                         let metrics: SystemMetrics = read_system_metrics(snapshot_clone, cp).await;
-                        match bp.check_and_apply(&metrics).await {
-                            BackpressureAction::RejectNewConnections { reason, .. } => {
+                        let (decision, _guard) = bp.evaluate(&metrics).await;
+                        match decision.connection {
+                            ConnectionAction::Reject { reason, .. } => {
                                 tracing::warn!(
                                     "🚫 Tunnel connection rejected from {}: {}",
                                     client_ip,
@@ -1038,13 +1046,10 @@ async fn main() -> Result<()> {
                                 let _ = nf.notify_status("rejected", &reason).await;
                                 return;
                             }
-                            BackpressureAction::Throttle { delay } => {
+                            ConnectionAction::Throttle { delay } => {
                                 tokio::time::sleep(delay).await;
                             }
-                            BackpressureAction::Warn { message } => {
-                                tracing::warn!("⚠️ {}", message);
-                            }
-                            BackpressureAction::Normal => {}
+                            ConnectionAction::Accept => {}
                         }
 
                         if let Err(e) = rl.check_limit(&client_ip).await {

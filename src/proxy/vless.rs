@@ -449,6 +449,7 @@ impl VlessUserPool {
     }
 }
 
+#[async_trait::async_trait]
 impl ProtocolHandler for VlessHandler {
     async fn protocol_type(&self) -> ProtocolType {
         ProtocolType::Vless
@@ -458,7 +459,7 @@ impl ProtocolHandler for VlessHandler {
         &self,
         stream: TcpStream,
         client_addr: SocketAddr,
-        meter: Arc<TrafficMeter>
+        _meter: Arc<TrafficMeter>
     ) -> Result<ConnectionResult> {
         let start: std::time::Instant = std::time::Instant::now();
         self.handle_connection(stream, client_addr).await?;
@@ -471,9 +472,9 @@ impl ProtocolHandler for VlessHandler {
 
     async fn handle_udp(
         &self,
-        data: Bytes,
-        client_addr: SocketAddr,
-        meter: Arc<TrafficMeter>
+        _data: Bytes,
+        _client_addr: SocketAddr,
+        _meter: Arc<TrafficMeter>
     ) -> Result<Bytes> {
         Err(anyhow!(
             "VLESS UDP handled via TCP tunnel, not raw datagrams"

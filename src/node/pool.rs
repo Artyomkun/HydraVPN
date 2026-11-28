@@ -129,7 +129,7 @@ impl NodePool {
             tracing::info!("🔄 Rebalancing: adding {} decoy nodes", needed);
 
             for _ in 0..needed {
-                let decoy: Node = self.generator.generate_decoy_node();
+                let decoy: Node = self.generator.generate_decoy_nodes(1, 8444).into_iter().next().unwrap();
                 nodes.insert(decoy.id, decoy);
             }
         } else if decoy_count > target_decoys {

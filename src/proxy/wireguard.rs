@@ -109,10 +109,10 @@ impl WireGuardHandler {
             let mut remote: TcpStream = TcpStream::connect(endpoint.as_str()).await?;
             let (mut rx, mut tx) = stream.split();
             let (mut remote_rx, mut remote_tx) = remote.split();
-            let client_to_remote: impl Future<Output = ()> = async {
+            let client_to_remote = async {
                 let _ = tokio::io::copy(&mut rx, &mut remote_tx).await;
             };
-            let remote_to_client: impl Future<Output = ()> = async {
+            let remote_to_client = async {
                 let _ = tokio::io::copy(&mut remote_rx, &mut tx).await;
             };
             tokio::join!(client_to_remote, remote_to_client);
@@ -148,6 +148,7 @@ impl WireGuardHandler {
     }
 }
 
+#[async_trait::async_trait]
 impl ProtocolHandler for WireGuardHandler {
     async fn protocol_type(&self) -> ProtocolType {
         ProtocolType::WireGuard

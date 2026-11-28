@@ -34,7 +34,7 @@ impl MetricsCollector {
     }
 
     pub async fn decrement_connections(&self) {
-        let _ = self.inner.connections.fetch_update(
+        let _ = self.inner.connections.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |curr: usize| Some(curr.saturating_sub(1)),
@@ -92,7 +92,7 @@ impl MetricsCollector {
     }
 
     pub async fn record_latency(&self, latency_us: u64) {
-        let _ = self.inner.avg_latency.fetch_update(
+        let _ = self.inner.avg_latency.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |old: u64| {

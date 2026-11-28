@@ -86,14 +86,17 @@ impl Database {
 
         let mut nodes: Vec<Node> = Vec::with_capacity(rows.len());
         for row in &rows {
-            nodes.push(row_to_node(row)?);
+            nodes.push(row_to_node(row).await?);
         }
         Ok(nodes)
     }
 
     pub async fn get_node(&self, id: Uuid) -> DbResult<Option<Node>> {
         let row: Option<SqliteRow> = sqlx::query("SELECT * FROM nodes WHERE id = ?1").bind(id.to_string()).fetch_optional(&self.pool).await?;
-        row.as_ref().map(row_to_node).transpose()
+        match row {
+            Some(row) => Ok(Some(row_to_node(&row).await?)),
+            None => Ok(None),
+        }
     }
 
     pub async fn update_node_status(&self, id: Uuid, status: &str) -> DbResult<()> {
