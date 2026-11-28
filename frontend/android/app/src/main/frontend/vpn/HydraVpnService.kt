@@ -24,6 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
 
 class HydraVpnService : VpnService() {
     companion object {
@@ -100,11 +101,13 @@ class HydraVpnService : VpnService() {
                 }
 
                 tunInterface = pfd
+                val tunnelKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
                 val newRelay = TunRelay(
                     pfd = pfd,
                     apiHost = apiHost,
                     apiPort = apiPort,
-                    vpnService = this@HydraVpnService
+                    vpnService = this@HydraVpnService,
+                    tunnelKey = tunnelKey
                 )
                 relay = newRelay
                 newRelay.start()

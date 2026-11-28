@@ -10,7 +10,7 @@ use tracing::{debug, warn};
 
 use crate::proxy::protocol::{
     ConnectionResult, ProtocolHandler, 
-    ProtocolType, TrafficMeter
+    ProtocolType, TrafficMeter, proxy_tcp_with_metering
 };
 
 #[derive(Debug, Clone)]
@@ -152,70 +152,13 @@ impl Hysteria2Handler {
         let target_addr: SocketAddr = tokio::net::lookup_host((target_host.as_str(), target_port)).await?.next().ok_or_else(|| anyhow!("Failed to resolve target address: {}", target_host))?;
         let target: TcpStream = TcpStream::connect(target_addr).await?;
         let user_id_owned: String = user.id.clone();
-        Self::proxy_tcp(
+        proxy_tcp_with_metering(
             stream,
             target,
             Arc::clone(&self.meter),
             user_id_owned,
             ProtocolType::Hysteria2,
         ).await?;
-        Ok(())
-    }
-
-    async fn proxy_tcp(
-        mut client: TcpStream,
-        mut target: TcpStream,
-        meter: Arc<TrafficMeter>,
-        user_id: String,
-        protocol: ProtocolType
-    ) -> Result<()> {
-        let (mut client_reader, mut client_writer) = client.split();
-        let (mut target_reader, mut target_writer) = target.split();
-
-        let meter_c2t: Arc<TrafficMeter> = Arc::clone(&meter);
-        let meter_t2c: Arc<TrafficMeter> = Arc::clone(&meter);
-        let user_id_c2t: String = user_id.clone();
-        let user_id_t2c: String = user_id;
-
-        let client_to_target = async {
-            let mut buf: [u8; 8192] = [0u8; 8192];
-            loop {
-                match client_reader.read(&mut buf).await {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if let Err(e) = target_writer.write_all(&buf[..n]).await {
-                            return Err(anyhow!("Failed to write to target: {}", e));
-                        }
-                        meter_c2t.record_traffic(&user_id_c2t, protocol, 0, n as u64).await;
-                    }
-                    Err(e) => return Err(anyhow!("Failed to read from client: {}", e)),
-                }
-            }
-            Ok(())
-        };
-
-        let target_to_client = async {
-            let mut buf: [u8; 8192] = [0u8; 8192];
-            loop {
-                match target_reader.read(&mut buf).await {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if let Err(e) = client_writer.write_all(&buf[..n]).await {
-                            return Err(anyhow!("Failed to write to client: {}", e));
-                        }
-                        meter_t2c.record_traffic(&user_id_t2c, protocol, n as u64, 0).await;
-                    }
-                    Err(e) => return Err(anyhow!("Failed to read from target: {}", e)),
-                }
-            }
-            Ok(())
-        };
-
-        tokio::select! {
-            result = client_to_target => result?,
-            result = target_to_client => result?,
-        }
-
         Ok(())
     }
 }

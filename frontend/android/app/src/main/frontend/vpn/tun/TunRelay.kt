@@ -33,7 +33,7 @@ class TunRelay(
     private val apiPort: Int,
     private val vpnService: VpnService,
     private val authToken: ByteArray = DEFAULT_AUTH_TOKEN,
-    tunnelKey: ByteArray = DEFAULT_TUNNEL_KEY
+    tunnelKey: ByteArray
 ) {
     @Volatile
     private var running = false
@@ -263,6 +263,5 @@ class TunRelay(
 
         val AUTH_OK = "OK".toByteArray()
         val DEFAULT_AUTH_TOKEN = "HYDRAVPN_TUNNEL_".toByteArray()
-        val DEFAULT_TUNNEL_KEY = emptyByteArray()
     }
 }
