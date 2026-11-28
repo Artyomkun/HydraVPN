@@ -1,0 +1,59 @@
+version = "1.0"
+
+[api]
+port = 8081
+host = "0.0.0.0"
+enable_cors = true
+
+[performance]
+max_connections = 25000
+max_proxies = 25000
+connection_timeout = 300
+keep_alive = 60
+tcp_nodelay = true
+tcp_fastopen = true
+backlog = 4096
+
+[relocation]
+enabled = true
+max_per_minute = 10
+min_lifetime = 60
+kill_threshold = 5
+cooldown = 30
+max_attempts = 3
+ws_paths = ["/ws", "/websocket"]
+address_strategy = "round-robin"
+
+[relocation.port_range]
+start = 10000
+end = 20000
+
+[security]
+rate_limit = 1000
+ip_blacklist = []
+tls_enabled = false
+cert_path = ""
+key_path = ""
+
+[logging]
+level = "info"
+file = "hydravpn.log"
+max_size = 10485760
+max_files = 5
+
+[wireguard]
+[[wireguard.users]]
+id = "alice"
+public_key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+private_key = "1a2b3c4d5e6f7081920a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60"
+allowed_ips = ["10.0.0.2/32", "10.0.0.3/32"]
+endpoint = "vpn.example.com:51820"
+is_decoy = false
+
+[[wireguard.users]]
+id = "decoy-1"
+public_key = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+private_key = "cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe"
+allowed_ips = ["10.0.0.100/32"]
+endpoint = null
+is_decoy = true

@@ -5,7 +5,7 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     
     if args.len() < 2 {
-        print_help();
+        print_help().await;
         return Ok(());
     }
     
@@ -15,7 +15,7 @@ async fn main() -> Result<()> {
         "relocate" => cmd_relocate(&args[2..]).await?,
         "metrics" => cmd_metrics().await?,
         "health" => cmd_health().await?,
-        _ => print_help(),
+        _ => print_help().await,
     }
     
     Ok(())
@@ -23,10 +23,7 @@ async fn main() -> Result<()> {
 
 async fn cmd_status() -> Result<()> {
     let client: reqwest::Client = reqwest::Client::new();
-    let resp: reqwest::Response = client.get("http://localhost:8080/status")
-        .send()
-        .await?;
-    
+    let resp: reqwest::Response = client.get("http://localhost:8081/status").send().await?;
     let data: serde_json::Value = resp.json().await?;
     println!("{}", serde_json::to_string_pretty(&data)?);
     Ok(())
@@ -34,10 +31,7 @@ async fn cmd_status() -> Result<()> {
 
 async fn cmd_nodes() -> Result<()> {
     let client: reqwest::Client = reqwest::Client::new();
-    let resp: reqwest::Response = client.get("http://localhost:8080/nodes")
-        .send()
-        .await?;
-    
+    let resp: reqwest::Response = client.get("http://localhost:8081/nodes").send().await?;
     let data: serde_json::Value = resp.json().await?;
     println!("{}", serde_json::to_string_pretty(&data)?);
     Ok(())
@@ -51,9 +45,7 @@ async fn cmd_relocate(args: &[String]) -> Result<()> {
     
     let node_id: &String = &args[0];
     let client: reqwest::Client = reqwest::Client::new();
-    let resp: reqwest::Response = client.post(&format!("http://localhost:8080/nodes/{}/relocate", node_id))
-        .send()
-        .await?;
+    let resp: reqwest::Response = client.post(&format!("http://localhost:8081/relocate/{}", node_id)).send().await?;
     
     let data: serde_json::Value = resp.json().await?;
     println!("{}", serde_json::to_string_pretty(&data)?);
@@ -62,10 +54,7 @@ async fn cmd_relocate(args: &[String]) -> Result<()> {
 
 async fn cmd_metrics() -> Result<()> {
     let client: reqwest::Client = reqwest::Client::new();
-    let resp: reqwest::Response = client.get("http://localhost:8080/metrics")
-        .send()
-        .await?;
-    
+    let resp: reqwest::Response = client.get("http://localhost:8081/metrics").send().await?;
     let text: String = resp.text().await?;
     println!("{}", text);
     Ok(())
@@ -73,10 +62,7 @@ async fn cmd_metrics() -> Result<()> {
 
 async fn cmd_health() -> Result<()> {
     let client: reqwest::Client = reqwest::Client::new();
-    let resp: reqwest::Response = client.get("http://localhost:8080/health")
-        .send()
-        .await?;
-    
+    let resp: reqwest::Response = client.get("http://localhost:8081/health").send().await?;
     if resp.status().is_success() {
         println!("✅ HydraVPN is healthy");
     } else {
@@ -85,7 +71,7 @@ async fn cmd_health() -> Result<()> {
     Ok(())
 }
 
-fn print_help() {
+async fn print_help() {
     println!(r#"
 HydraVPN CLI v1.0
 

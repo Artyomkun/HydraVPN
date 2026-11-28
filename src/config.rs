@@ -9,6 +9,7 @@ pub struct HydraConfig {
     pub relocation: RelocationConfigFile,
     pub security: SecurityConfig,
     pub logging: LoggingConfig,
+    pub wireguard: WireGuardConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -37,15 +38,7 @@ pub struct RelocationConfigFile {
     pub kill_threshold: u32,
     pub cooldown: u64,
     pub max_attempts: u32,
-    pub port_range: PortRange,
-    pub ws_paths: Vec<String>,
     pub address_strategy: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct PortRange {
-    pub start: u16,
-    pub end: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -67,8 +60,24 @@ pub struct LoggingConfig {
 
 impl HydraConfig {
     pub async fn load(path: &str) -> Result<Self> {
-        let content: String = tokio::fs::read_to_string(path).await?;
+        let safe_file: strict_path::StrictPath<()> = strict_path::StrictPath::with_boundary(".")?.strict_join(path)?;
+        let content: String = safe_file.read_to_string()?;
         let config: HydraConfig = toml::from_str(&content)?;
         Ok(config)
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WireGuardConfig {
+    pub users: Vec<WireGuardUserConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WireGuardUserConfig {
+    pub id: String,
+    pub public_key: String,
+    pub private_key: String,
+    pub allowed_ips: Vec<String>,
+    pub endpoint: Option<String>,
+    pub is_decoy: bool,
 }

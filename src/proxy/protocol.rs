@@ -1,17 +1,20 @@
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use bytes::Bytes;
+use futures::future::Future;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, warn};
-use futures::future::Future;
+
+use crate::config::WireGuardConfig;
+use crate::proxy::wireguard::{WireGuardHandler, WireGuardUser};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProtocolType {
@@ -79,7 +82,7 @@ impl TrafficCounter {
     }
 
     pub fn avg_rate(&self) -> f64 {
-        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let elapsed: f64 = self.started_at.elapsed().as_secs_f64();
         if elapsed < 0.001 {
             return 0.0;
         }
@@ -92,7 +95,7 @@ pub struct TrafficLimits {
     pub quota_bytes: u64,
     pub speed_limit_kbps: u64,
     pub max_connections: usize,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<time::OffsetDateTime>,
 }
 
 impl Default for TrafficLimits {
@@ -130,7 +133,7 @@ impl UserTrafficState {
 
     pub fn can_connect(&self) -> bool {
         if let Some(expires) = self.limits.expires_at {
-            if chrono::Utc::now() > expires {
+            if time::OffsetDateTime::now_utc() > expires {
                 return false;
             }
         }
@@ -171,13 +174,15 @@ impl UserTrafficState {
 pub struct TrafficMeter {
     states: Arc<RwLock<dashmap::DashMap<(String, ProtocolType), UserTrafficState>>>,
     total_bytes: Arc<RwLock<u64>>,
+    counter: Arc<Mutex<TrafficCounter>>,
 }
 
 impl TrafficMeter {
-    pub fn new() -> Self {
+    pub async fn new() -> Self {
         Self {
             states: Arc::new(RwLock::new(dashmap::DashMap::new())),
             total_bytes: Arc::new(RwLock::new(0)),
+            counter: Arc::new(Mutex::new(TrafficCounter::new())),
         }
     }
 
@@ -188,21 +193,66 @@ impl TrafficMeter {
         limits: TrafficLimits,
     ) {
         let state: UserTrafficState = UserTrafficState::new(user_id.clone(), protocol, limits);
-        self.states.write().await.insert((user_id.clone(), protocol), state);
-        debug!("Registered user {}", user_id);
+        self.states.write().await.insert((user_id.clone(), protocol), state.clone());
+        debug!(
+            "Registered user {} on {} (user_id={}, protocol={:?}, limits: quota={}, max_conns={}, expires={:?})",
+            user_id,
+            protocol.as_str(),
+            state.user_id,
+            state.protocol,
+            state.limits.quota_bytes,
+            state.limits.max_connections,
+            state.limits.expires_at
+        );
     }
 
-    pub async fn get_state(&self, user_id: &str, protocol: ProtocolType) -> Option<UserTrafficState> {
-        self.states
-            .read()
-            .await
-            .get(&(user_id.to_string(), protocol))
-            .map(|s: dashmap::mapref::one::Ref<'_, (String, ProtocolType), UserTrafficState>| s.clone())
+    pub async fn get_state(
+        &self,
+        user_id: &str,
+        protocol: ProtocolType
+    ) -> Option<UserTrafficState> {
+        self.states.read().await.get(&(user_id.to_string(), protocol)).map(|s: dashmap::mapref::one::Ref<'_, (String, ProtocolType), UserTrafficState>| {s.clone()})
     }
 
     pub async fn can_connect(&self, user_id: &str, protocol: ProtocolType) -> bool {
         match self.get_state(user_id, protocol).await {
-            Some(state) => state.can_connect(),
+            Some(state) => {
+                if state.quota_exceeded() {
+                    warn!(
+                        "Denying {} on {}: quota exceeded ({}/{})",
+                        user_id,
+                        protocol.as_str(),
+                        state.used_bytes,
+                        state.limits.quota_bytes
+                    );
+                    return false;
+                }
+                if state.active_connections >= state.limits.max_connections {
+                    warn!(
+                        "Denying {} on {}: max connections reached",
+                        user_id,
+                        protocol.as_str()
+                    );
+                    return false;
+                }
+                if !state.can_connect() {
+                    warn!(
+                        "Denying {} on {}: cannot connect",
+                        user_id,
+                        protocol.as_str()
+                    );
+                    return false;
+                }
+                debug!(
+                    "Allowing {} on {}: remaining_bytes={}, usage_ratio={:.2}, last_reset={:?}",
+                    user_id,
+                    protocol.as_str(),
+                    state.remaining_bytes(),
+                    state.usage_ratio(),
+                    state.last_reset
+                );
+                true
+            }
             None => {
                 warn!("Denying unknown user {} on {}", user_id, protocol.as_str());
                 false
@@ -215,7 +265,7 @@ impl TrafficMeter {
         user_id: &str,
         protocol: ProtocolType,
         bytes_in: u64,
-        bytes_out: u64,
+        bytes_out: u64
     ) {
         let key: (String, ProtocolType) = (user_id.to_string(), protocol);
         if let Some(mut state) = self.states.write().await.get_mut(&key) {
@@ -223,6 +273,18 @@ impl TrafficMeter {
         }
 
         *self.total_bytes.write().await += bytes_in + bytes_out;
+        let mut counter: tokio::sync::MutexGuard<'_, TrafficCounter> = self.counter.lock().await;
+        counter.add_in(bytes_in);
+        counter.add_out(bytes_out);
+        debug!(
+            "Recorded traffic for {} on {}: in={}, out={}, total_counter={}, avg_rate={:.2}",
+            user_id,
+            protocol.as_str(),
+            bytes_in,
+            bytes_out,
+            counter.total(),
+            counter.avg_rate()
+        );
     }
 
     pub async fn connection_opened(&self, user_id: &str, protocol: ProtocolType) {
@@ -246,6 +308,19 @@ impl TrafficMeter {
     pub async fn get_all_states(&self) -> Vec<UserTrafficState> {
         self.states.read().await.iter().map(|s: dashmap::mapref::multiple::RefMulti<'_, (String, ProtocolType), UserTrafficState>| s.clone()).collect()
     }
+
+    pub async fn log_traffic_stats(&self) {
+        let total: u64 = self.total_bytes().await;
+        let states: Vec<UserTrafficState> = self.get_all_states().await;
+        let counter: tokio::sync::MutexGuard<'_, TrafficCounter> = self.counter.lock().await;
+        tracing::info!(
+            "📊 TrafficMeter stats: total_bytes={}, active_users={}, counter_total={}, avg_rate={:.2}",
+            total,
+            states.len(),
+            counter.total(),
+            counter.avg_rate()
+        );
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -256,39 +331,39 @@ pub struct ConnectionInfo {
     pub target_addr: String,
     pub target_port: u16,
     pub is_udp: bool,
-    pub started_at: Instant,
+    pub started_at: Instant
 }
 
 #[derive(Debug, Clone)]
 pub struct ConnectionResult {
     pub bytes_in: u64,
     pub bytes_out: u64,
-    pub duration: Duration,
+    pub duration: Duration
 }
 
 #[async_trait::async_trait]
 pub trait ProtocolHandler: Send + Sync {
-    fn protocol_type(&self) -> ProtocolType;
+    async fn protocol_type(&self) -> ProtocolType;
 
     async fn handle_tcp(
         &self,
         stream: TcpStream,
         client_addr: SocketAddr,
-        meter: Arc<TrafficMeter>,
+        meter: Arc<TrafficMeter>
     ) -> Result<ConnectionResult>;
 
     async fn handle_udp(
         &self,
         data: Bytes,
         client_addr: SocketAddr,
-        meter: Arc<TrafficMeter>,
+        meter: Arc<TrafficMeter>
     ) -> Result<Bytes>;
 
-    fn supports_udp(&self) -> bool {
+    async fn supports_udp(&self) -> bool {
         false
     }
 
-    fn supports_decoy(&self) -> bool {
+    async fn supports_decoy(&self) -> bool {
         false
     }
 }
@@ -296,33 +371,28 @@ pub trait ProtocolHandler: Send + Sync {
 #[derive(Clone)]
 pub struct ProtocolRegistry {
     handlers: Arc<RwLock<dashmap::DashMap<ProtocolType, Arc<dyn ProtocolHandler>>>>,
-    meter: Arc<TrafficMeter>,
+    meter: Arc<TrafficMeter>
 }
 
 impl ProtocolRegistry {
-    pub fn new() -> Self {
+    pub async fn new() -> Self {
         Self {
             handlers: Arc::new(RwLock::new(dashmap::DashMap::new())),
-            meter: Arc::new(TrafficMeter::new()),
+            meter: Arc::new(TrafficMeter::new().await)
         }
     }
 
     pub async fn register(&self, handler: Arc<dyn ProtocolHandler>) {
-        let protocol = handler.protocol_type();
+        let protocol: ProtocolType = handler.protocol_type().await;
         self.handlers.write().await.insert(protocol, handler);
         debug!("Registered protocol handler: {}", protocol.as_str());
     }
 
     pub async fn get(&self, protocol: ProtocolType) -> Result<Arc<dyn ProtocolHandler>> {
-        self.handlers
-            .read()
-            .await
-            .get(&protocol)
-            .map(|h: dashmap::mapref::one::Ref<'_, ProtocolType, Arc<dyn ProtocolHandler + 'static>>| h.clone())
-            .ok_or_else(|| anyhow!("Protocol not registered: {}", protocol.as_str()))
+        self.handlers.read().await.get(&protocol).map(|h: dashmap::mapref::one::Ref<'_, ProtocolType, Arc<dyn ProtocolHandler + 'static>>| h.clone(),).ok_or_else(|| anyhow!("Protocol not registered: {}", protocol.as_str()))
     }
 
-    pub fn meter(&self) -> Arc<TrafficMeter> {
+    pub async fn meter(&self) -> Arc<TrafficMeter> {
         Arc::clone(&self.meter)
     }
 
@@ -336,7 +406,7 @@ pub async fn proxy_tcp_with_metering(
     mut target: TcpStream,
     meter: Arc<TrafficMeter>,
     user_id: String,
-    protocol: ProtocolType,
+    protocol: ProtocolType
 ) -> Result<(u64, u64)> {
     let (mut client_reader, mut client_writer) = client.split();
     let (mut target_reader, mut target_writer) = target.split();
@@ -344,35 +414,44 @@ pub async fn proxy_tcp_with_metering(
     let target_to_client_bytes: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
     let c2t_counter: Arc<AtomicU64> = Arc::clone(&client_to_target_bytes);
     let t2c_counter: Arc<AtomicU64> = Arc::clone(&target_to_client_bytes);
-    let client_to_target: Pin<Box<dyn Future<Output = Result<(), std::io::Error>> + Send>>  = Box::pin(async {
-        let mut buf: [u8; 8192] = [0u8; 8192];
-        loop {
-            let n: usize = client_reader.read(&mut buf).await?;
-            if n == 0 {
-                break;
+    let client_to_target: Pin<Box<dyn Future<Output = Result<u64, std::io::Error>> + Send>> =
+        Box::pin(async {
+            let mut buf: [u8; 8192] = [0u8; 8192];
+            let mut total: u64 = 0;
+            loop {
+                let n: usize = client_reader.read(&mut buf).await?;
+                if n == 0 {
+                    let _ = target_writer.shutdown().await;
+                    break;
+                }
+                target_writer.write_all(&buf[..n]).await?;
+                c2t_counter.fetch_add(n as u64, Ordering::Relaxed);
+                total += n as u64;
             }
-            target_writer.write_all(&buf[..n]).await?;
-            c2t_counter.fetch_add(n as u64, Ordering::Relaxed);
-        }
-        Ok::<(), std::io::Error>(())
-    });
-    let target_to_client: Pin<Box<dyn Future<Output = Result<(), std::io::Error>> + Send>> = Box::pin(async {
-        let mut buf: [u8; 8192] = [0u8; 8192];
-        loop {
-            let n: usize = target_reader.read(&mut buf).await?;
-            if n == 0 {
-                break;
+            Ok(total)
+        });
+    let target_to_client: Pin<Box<dyn Future<Output = Result<u64, std::io::Error>> + Send>> =
+        Box::pin(
+            async {
+                let mut buf: [u8; 8192] = [0u8; 8192];
+                let mut total: u64 = 0;
+                loop {
+                    let n: usize = target_reader.read(&mut buf).await?;
+                    if n == 0 {
+                        let _ = client_writer.shutdown().await;
+                        break;
+                    }
+                    client_writer.write_all(&buf[..n]).await?;
+                    t2c_counter.fetch_add(n as u64, Ordering::Relaxed);
+                    total += n as u64;
+                }
+                Ok(total)
             }
-            client_writer.write_all(&buf[..n]).await?;
-            t2c_counter.fetch_add(n as u64, Ordering::Relaxed);
-        }
-        Ok::<(), std::io::Error>(())
-    });
+        );
 
-    tokio::select! {
-        result = client_to_target => { result?; }
-        result = target_to_client => { result?; }
-    }
+    let (c2t_result, t2c_result) = tokio::join!(client_to_target, target_to_client);
+    c2t_result?;
+    t2c_result?;
 
     let bytes_in: u64 = client_to_target_bytes.load(Ordering::Relaxed);
     let bytes_out: u64 = target_to_client_bytes.load(Ordering::Relaxed);
@@ -380,4 +459,42 @@ pub async fn proxy_tcp_with_metering(
     meter.record_traffic(&user_id, protocol, bytes_in, bytes_out).await;
 
     Ok((bytes_in, bytes_out))
+}
+
+async fn hex_decode(hex: &str) -> Result<Vec<u8>> {
+    (0..hex.len()).step_by(2).map(|i: usize| u8::from_str_radix(&hex[i..i + 2], 16)).collect::<Result<Vec<_>, _>>().map_err(|e: std::num::ParseIntError| anyhow::anyhow!("Invalid hex: {}", e))
+}
+
+pub async fn register_wireguard(
+    registry: &Arc<ProtocolRegistry>,
+    meter: &Arc<TrafficMeter>,
+    config: &WireGuardConfig,
+) -> Result<()> {
+    let mut wg_handler: WireGuardHandler = WireGuardHandler::new(Arc::clone(meter)).await;
+    for user_cfg in &config.users {
+        let public_key: Bytes = Bytes::from(hex_decode(&user_cfg.public_key)?);
+        let private_key: Bytes = Bytes::from(hex_decode(&user_cfg.private_key)?);
+        let user: WireGuardUser = WireGuardUser {
+            id: user_cfg.id.clone(),
+            public_key,
+            private_key,
+            allowed_ips: user_cfg.allowed_ips.clone(),
+            endpoint: user_cfg.endpoint.clone(),
+            is_decoy: user_cfg.is_decoy,
+        };
+        wg_handler.add_user(user.clone()).await;
+        meter.register_user(
+            user_cfg.id.clone(),
+            ProtocolType::WireGuard,
+            TrafficLimits::default(),
+        ).await;
+        tracing::info!(
+            "🔑 WireGuard user {} registered (decoy={})",
+            user_cfg.id,
+            user_cfg.is_decoy
+        );
+    }
+    let wg: Arc<WireGuardHandler> = Arc::new(wg_handler);
+    registry.register(wg).await;
+    Ok(())
 }

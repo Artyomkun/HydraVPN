@@ -1,18 +1,23 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{Semaphore, OwnedSemaphorePermit};
-use uuid::Uuid;
 use thiserror::Error;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use uuid::Uuid;
 
-#[derive(Debug, Clone, Error)]
+const DEFAULT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PoolError {
-    #[error("Timeout waiting for connection (5s)")]
-    Timeout,
-    
-    #[error("Maximum connections reached: {0}/{1}")]
-    MaxConnectionsReached(usize, usize),
-    
+    #[error("Timeout waiting for connection ({0:?})")]
+    Timeout(Duration),
+
+    #[error("Maximum connections must be greater than zero")]
+    InvalidMaxConnections,
+
+    #[error("Acquire timeout must be greater than zero")]
+    InvalidTimeout,
+
     #[error("Connection pool is closed")]
     Closed,
 }
@@ -21,78 +26,102 @@ pub struct PooledConnection {
     pub id: Uuid,
     pub node: String,
     pub permit: OwnedSemaphorePermit,
-    active_connections: Arc<AtomicUsize>,
+    pub active_connections: Arc<AtomicUsize>,
 }
 
 impl PooledConnection {
-    pub fn new(node: String, permit: OwnedSemaphorePermit, active_connections: Arc<AtomicUsize>) -> Self {
+    async fn new(
+        node: String,
+        permit: OwnedSemaphorePermit,
+        active_connections: Arc<AtomicUsize>,
+    ) -> Self {
         Self {
             id: Uuid::new_v4(),
             node,
-            permit,
+            permit: permit,
             active_connections,
         }
     }
-    
-    pub fn release(self) {
-        tracing::debug!("🔓 Connection {} released", self.id);
+
+    pub async fn release(self) {
+        drop(self);
     }
 }
 
 impl Drop for PooledConnection {
     fn drop(&mut self) {
-        self.active_connections.fetch_sub(1, Ordering::SeqCst);
-        tracing::debug!("🔓 Connection {} dropped, active: {}", 
-            self.id, 
-            self.active_connections.load(Ordering::SeqCst)
+        let previous: usize = self.active_connections.fetch_sub(1, Ordering::AcqRel);
+        tracing::debug!(
+            "🔓 Connection {} (node={}) released, active: {}",
+            self.id,
+            self.node,
+            previous.saturating_sub(1)
         );
     }
 }
 
+#[derive(Clone)]
 pub struct ConnectionPool {
     max_connections: usize,
+    acquire_timeout: Duration,
     semaphore: Arc<Semaphore>,
     active_connections: Arc<AtomicUsize>,
-    is_closed: Arc<AtomicUsize>,
 }
 
 impl ConnectionPool {
-    pub fn new(max_connections: usize) -> Self {
-        Self {
+    pub async fn new(max_connections: usize) -> Result<Self, PoolError> {
+        Self::with_timeout(max_connections, DEFAULT_ACQUIRE_TIMEOUT).await
+    }
+
+    pub async fn with_timeout(
+        max_connections: usize,
+        acquire_timeout: Duration,
+    ) -> Result<Self, PoolError> {
+        if max_connections == 0 {
+            return Err(PoolError::InvalidMaxConnections);
+        }
+        if acquire_timeout == Duration::ZERO {
+            return Err(PoolError::InvalidTimeout);
+        }
+
+        Ok(Self {
             max_connections,
+            acquire_timeout,
             semaphore: Arc::new(Semaphore::new(max_connections)),
             active_connections: Arc::new(AtomicUsize::new(0)),
-            is_closed: Arc::new(AtomicUsize::new(0)),
-        }
+        })
     }
-    
+
     pub async fn acquire(&self) -> Result<PooledConnection, PoolError> {
-        if self.is_closed.load(Ordering::SeqCst) == 1 {
+        self.acquire_for_node("default").await
+    }
+
+    pub async fn acquire_for_node(
+        &self,
+        node: impl Into<String>,
+    ) -> Result<PooledConnection, PoolError> {
+        if self.semaphore.is_closed() {
             return Err(PoolError::Closed);
         }
-        
-        let current = self.active_connections.load(Ordering::SeqCst);
-        if current >= self.max_connections {
-            tracing::warn!("⚠️ Pool full: {}/{}", current, self.max_connections);
-            return Err(PoolError::MaxConnectionsReached(current, self.max_connections));
-        }
-        
-        let permit = tokio::time::timeout(
-            Duration::from_secs(5),
-            Arc::clone(&self.semaphore).acquire_owned()
-        )
-        .await
-        .map_err(|_| {
-            tracing::warn!("⏰ Timeout waiting for connection");
-            PoolError::Timeout
-        })?
-        .map_err(|_| {
-            tracing::error!("🔒 Failed to acquire permit");
+
+        let permit: OwnedSemaphorePermit = tokio::time::timeout(
+            self.acquire_timeout,
+            Arc::clone(&self.semaphore).acquire_owned(),
+        ).await.map_err(|_| {
+            tracing::warn!("⏰ Timeout waiting for connection ({:?})", self.acquire_timeout);
+            PoolError::Timeout(self.acquire_timeout)
+        })?.map_err(|_| {
+            tracing::error!("🔒 Failed to acquire permit: pool closed");
             PoolError::Closed
         })?;
-        
-        let new_count: usize = self.active_connections.fetch_add(1, Ordering::SeqCst) + 1;
-        
+
+        if self.semaphore.is_closed() {
+            drop(permit);
+            return Err(PoolError::Closed);
+        }
+
+        let new_count: usize = self.active_connections.fetch_add(1, Ordering::AcqRel) + 1;
+
         if new_count % 100 == 0 || new_count == 1 {
             tracing::info!(
                 "📊 Active connections: {}/{} (available: {})",
@@ -103,30 +132,30 @@ impl ConnectionPool {
         }
 
         Ok(PooledConnection::new(
-            "default".to_string(),
+            node.into(),
             permit,
             Arc::clone(&self.active_connections),
-        ))
+        ).await)
     }
-    
-    pub fn close(&self) {
-        self.is_closed.store(1, Ordering::SeqCst);
+
+    pub async fn close(&self) {
+        self.semaphore.close();
         tracing::info!("🔒 Connection pool closed");
     }
-    
-    pub fn active_connections(&self) -> usize {
-        self.active_connections.load(Ordering::SeqCst)
+
+    pub async fn active_connections(&self) -> usize {
+        self.active_connections.load(Ordering::Acquire)
     }
-    
-    pub fn available_connections(&self) -> usize {
+
+    pub async fn available_connections(&self) -> usize {
         self.semaphore.available_permits()
     }
-    
-    pub fn is_closed(&self) -> bool {
-        self.is_closed.load(Ordering::SeqCst) == 1
+
+    pub async fn is_closed(&self) -> bool {
+        self.semaphore.is_closed()
     }
-    
-    pub fn max_connections(&self) -> usize {
+
+    pub async fn max_connections(&self) -> usize {
         self.max_connections
     }
 }

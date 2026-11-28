@@ -4,9 +4,9 @@ services:
     container_name: hydra-api
     restart: unless-stopped
     ports:
-      - "8080:8080"   # API для управления узлами
-      - "8443:8443"   # Реальный узел
-      - "8444-8448:8444-8448"  # 5 ложных узлов
+      - "8080:8080"
+      - "8443:8443"
+      - "8444-8449:8444-8449"
     environment:
       - RUST_LOG=info
       - NODE_REAL_COUNT=1

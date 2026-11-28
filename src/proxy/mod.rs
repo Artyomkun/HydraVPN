@@ -10,5 +10,4 @@ pub use hysteria2::Hysteria2Handler;
 pub use shadowsocks::ShadowsocksHandler;
 pub use trojan::TrojanHandler;
 pub use vless::VlessHandler;
-pub use wireguard::WireGuardHandler;
 

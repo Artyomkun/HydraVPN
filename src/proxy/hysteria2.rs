@@ -3,49 +3,50 @@ use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use bytes::Bytes;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tracing::{warn, debug};
+use tokio::sync::Mutex;
+use tracing::{debug, warn};
 
 use crate::proxy::protocol::{
-    ConnectionResult, ProtocolHandler, ProtocolType, TrafficMeter,
-    proxy_tcp_with_metering,
+    ConnectionResult, ProtocolHandler, 
+    ProtocolType, TrafficMeter
 };
 
 #[derive(Debug, Clone)]
 pub struct Hysteria2User {
     pub id: String,
     pub password: Bytes,
-    pub is_decoy: bool,
+    pub is_decoy: bool
 }
 
 pub struct Hysteria2Handler {
-    users: Arc<Vec<Hysteria2User>>,
-    decoy_users: Arc<Vec<Hysteria2User>>,
-    meter: Arc<TrafficMeter>,
+    users: Arc<Mutex<Vec<Hysteria2User>>>,
+    decoy_users: Arc<Mutex<Vec<Hysteria2User>>>,
+    meter: Arc<TrafficMeter>
 }
 
 impl Hysteria2Handler {
-    pub fn new(meter: Arc<TrafficMeter>) -> Self {
+    pub async fn new(meter: Arc<TrafficMeter>) -> Self {
         Self {
-            users: Arc::new(Vec::new()),
-            decoy_users: Arc::new(Vec::new()),
+            users: Arc::new(Mutex::new(Vec::new())),
+            decoy_users: Arc::new(Mutex::new(Vec::new())),
             meter,
         }
     }
 
     pub async fn add_user(&self, user: Hysteria2User) {
-        let users: Arc<Vec<Hysteria2User>> = Arc::clone(&self.users);
-        let decoys: Arc<Vec<Hysteria2User>> = Arc::clone(&self.decoy_users);
         if user.is_decoy {
-            Arc::make_mut(&mut decoys.clone()).push(user);
+            self.decoy_users.lock().await.push(user);
         } else {
-            Arc::make_mut(&mut users.clone()).push(user);
+            self.users.lock().await.push(user);
         }
     }
 
-    fn authenticate(&self, user_id: &str, password: &Bytes) -> Option<Hysteria2User> {
-        for user in self.users.iter().chain(self.decoy_users.iter()) {
+    async fn authenticate(&self, user_id: &str, password: &Bytes) -> Option<Hysteria2User> {
+        let users: tokio::sync::MutexGuard<'_, Vec<Hysteria2User>> = self.users.lock().await;
+        let decoys: tokio::sync::MutexGuard<'_, Vec<Hysteria2User>> = self.decoy_users.lock().await;
+        for user in users.iter().chain(decoys.iter()) {
             if user.id == user_id && user.password == *password {
                 return Some(user.clone());
             }
@@ -73,8 +74,7 @@ impl Hysteria2Handler {
                 let len: usize = len_buf[0] as usize;
                 let mut domain: Vec<u8> = vec![0u8; len];
                 stream.read_exact(&mut domain).await?;
-                let host: String = String::from_utf8(domain)
-                    .map_err(|_| anyhow!("Invalid domain name"))?;
+                let host: String = String::from_utf8(domain).map_err(|_| anyhow!("Invalid domain name"))?;
                 let mut port_buf: [u8; 2] = [0u8; 2];
                 stream.read_exact(&mut port_buf).await?;
                 let port: u16 = u16::from_be_bytes(port_buf);
@@ -108,7 +108,7 @@ impl Hysteria2Handler {
     pub async fn handle_connection(
         &self,
         mut stream: TcpStream,
-        client_addr: SocketAddr,
+        client_addr: SocketAddr
     ) -> Result<()> {
         debug!("New Hysteria2 connection from {}", client_addr);
 
@@ -117,9 +117,7 @@ impl Hysteria2Handler {
         let user_id_len: usize = user_id_len_buf[0] as usize;
         let mut user_id_buf: Vec<u8> = vec![0u8; user_id_len];
         stream.read_exact(&mut user_id_buf).await?;
-        let user_id: String = String::from_utf8(user_id_buf)
-            .map_err(|_| anyhow!("Invalid user id"))?;
-
+        let user_id: String = String::from_utf8(user_id_buf).map_err(|_| anyhow!("Invalid user id"))?;
         let mut password_len_buf: [u8; 1] = [0u8; 1];
         stream.read_exact(&mut password_len_buf).await?;
         let password_len: usize = password_len_buf[0] as usize;
@@ -127,13 +125,16 @@ impl Hysteria2Handler {
         stream.read_exact(&mut password_buf).await?;
         let password: Bytes = Bytes::from(password_buf);
 
-        let user: Hysteria2User = match self.authenticate(&user_id, &password) {
+        let user: Hysteria2User = match self.authenticate(&user_id, &password).await {
             Some(u) => u,
             None => {
                 warn!("Hysteria2 auth failed for {}", user_id);
                 return Ok(());
             }
         };
+
+        self.add_user(user.clone()).await;
+        debug!("Hysteria2 user {} authenticated", user_id);
 
         if user.is_decoy {
             debug!("Decoy Hysteria2 connection from {}", user_id);
@@ -146,18 +147,81 @@ impl Hysteria2Handler {
             warn!("User {} quota exceeded or unauthorized", user.id);
             return Ok(());
         }
-
         self.meter.connection_opened(&user.id, ProtocolType::Hysteria2).await;
+        let (target_host, target_port) = self.read_address(&mut stream).await?;
+        let target_addr: SocketAddr = tokio::net::lookup_host((target_host.as_str(), target_port)).await?.next().ok_or_else(|| anyhow!("Failed to resolve target address: {}", target_host))?;
+        let target: TcpStream = TcpStream::connect(target_addr).await?;
+        let user_id_owned: String = user.id.clone();
+        Self::proxy_tcp(
+            stream,
+            target,
+            Arc::clone(&self.meter),
+            user_id_owned,
+            ProtocolType::Hysteria2,
+        ).await?;
+        Ok(())
+    }
 
-        self.meter.connection_closed(&user.id, ProtocolType::Hysteria2).await;
+    async fn proxy_tcp(
+        mut client: TcpStream,
+        mut target: TcpStream,
+        meter: Arc<TrafficMeter>,
+        user_id: String,
+        protocol: ProtocolType
+    ) -> Result<()> {
+        let (mut client_reader, mut client_writer) = client.split();
+        let (mut target_reader, mut target_writer) = target.split();
+
+        let meter_c2t: Arc<TrafficMeter> = Arc::clone(&meter);
+        let meter_t2c: Arc<TrafficMeter> = Arc::clone(&meter);
+        let user_id_c2t: String = user_id.clone();
+        let user_id_t2c: String = user_id;
+
+        let client_to_target: impl Future<Output = std::prelude::v1::Result<(), anyhow::Error>> = async {
+            let mut buf: [u8; 8192] = [0u8; 8192];
+            loop {
+                match client_reader.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if let Err(e) = target_writer.write_all(&buf[..n]).await {
+                            return Err(anyhow!("Failed to write to target: {}", e));
+                        }
+                        meter_c2t.record_traffic(&user_id_c2t, protocol, 0, n as u64).await;
+                    }
+                    Err(e) => return Err(anyhow!("Failed to read from client: {}", e)),
+                }
+            }
+            Ok(())
+        };
+
+        let target_to_client: impl Future<Output = std::prelude::v1::Result<(), anyhow::Error>> = async {
+            let mut buf: [u8; 8192] = [0u8; 8192];
+            loop {
+                match target_reader.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if let Err(e) = client_writer.write_all(&buf[..n]).await {
+                            return Err(anyhow!("Failed to write to client: {}", e));
+                        }
+                        meter_t2c.record_traffic(&user_id_t2c, protocol, n as u64, 0).await;
+                    }
+                    Err(e) => return Err(anyhow!("Failed to read from target: {}", e)),
+                }
+            }
+            Ok(())
+        };
+
+        tokio::select! {
+            result = client_to_target => result?,
+            result = target_to_client => result?,
+        }
 
         Ok(())
     }
 }
 
-#[async_trait::async_trait]
 impl ProtocolHandler for Hysteria2Handler {
-    fn protocol_type(&self) -> ProtocolType {
+    async fn protocol_type(&self) -> ProtocolType {
         ProtocolType::Hysteria2
     }
 
@@ -165,7 +229,7 @@ impl ProtocolHandler for Hysteria2Handler {
         &self,
         stream: TcpStream,
         client_addr: SocketAddr,
-        _meter: Arc<TrafficMeter>,
+        _meter: Arc<TrafficMeter>
     ) -> Result<ConnectionResult> {
         let start: std::time::Instant = std::time::Instant::now();
         self.handle_connection(stream, client_addr).await?;
@@ -178,18 +242,18 @@ impl ProtocolHandler for Hysteria2Handler {
 
     async fn handle_udp(
         &self,
-        _data: Bytes,
-        _client_addr: SocketAddr,
-        _meter: Arc<TrafficMeter>,
+        data: Bytes,
+        client_addr: SocketAddr,
+        meter: Arc<TrafficMeter>
     ) -> Result<Bytes> {
         Err(anyhow!("Hysteria2 UDP not implemented in this handler"))
     }
 
-    fn supports_udp(&self) -> bool {
+    async fn supports_udp(&self) -> bool {
         false
     }
 
-    fn supports_decoy(&self) -> bool {
+    async fn supports_decoy(&self) -> bool {
         true
     }
 }

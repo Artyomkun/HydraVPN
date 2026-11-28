@@ -5,7 +5,7 @@ services:
       replicas: 3
       resources:
         limits:
-          cpus: '4'
+          cpus: "4"
           memory: 8G
       restart_policy:
         condition: on-failure
@@ -14,15 +14,17 @@ services:
       - NODE_REAL_COUNT=1
       - NODE_DECOY_MULTIPLIER=5
     volumes:
-      - data:/app/data
+      - data:/var/lib/hydra
+    networks:
+      - hydra-net
 
   xray-node:
     image: teddysun/xray:latest
     deploy:
-      replicas: 15  # 15 нод по 1000 соединений = 15000
+      replicas: 15
       resources:
         limits:
-          cpus: '2'
+          cpus: "2"
           memory: 4G
     volumes:
       - xray_config:/etc/xray
@@ -35,10 +37,24 @@ services:
       replicas: 1
     volumes:
       - redis_data:/data
+    networks:
+      - hydra-net
 
   postgres:
-    image: postgres:15
+    image: postgres:16-alpine
     environment:
-      POSTGRES_PASSWORD: hydra_pass
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     volumes:
       - pg_data:/var/lib/postgresql/data
+    networks:
+      - hydra-net
+
+volumes:
+  data:
+  xray_config:
+  redis_data:
+  pg_data:
+
+networks:
+  hydra-net:
+    driver: overlay

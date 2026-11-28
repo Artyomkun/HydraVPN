@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-use chrono::{DateTime, Utc};
 use sqlx::FromRow;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Node {
@@ -17,8 +17,10 @@ pub struct Node {
     pub tls: bool,
     pub ws_path: Option<String>,
     pub status: String,
-    pub created_at: DateTime<Utc>,
-    pub last_check: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_check: OffsetDateTime,
     #[sqlx(try_from = "i64")]
     pub kill_count: u32,
 }
@@ -37,5 +39,6 @@ pub struct NodeConfig {
 pub struct KillEvent {
     pub node_id: Uuid,
     pub reason: String,
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub timestamp: OffsetDateTime,
 }
